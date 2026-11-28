@@ -64,6 +64,15 @@ class TargetR(BaseModel):
     sell_pct: Decimal = Field(gt=0, le=100)
 
 
+class PMOverride(BaseModel):
+    """Parámetros propios de una cuenta (p. ej. una variante probada hacia adelante). Lo no puesto hereda."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_new_positions_per_week: int | None = Field(default=None, ge=0, le=10)
+    stop_atr_mult: Decimal | None = Field(default=None, gt=0, le=10)
+    trailing_atr_mult: Decimal | None = Field(default=None, gt=0, le=10)
+
+
 class PMConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -77,6 +86,20 @@ class PMConfig(BaseModel):
                                                                TargetR(r=Decimal(4), sell_pct=Decimal(100))])
     min_bars: int = Field(default=60, ge=30, le=400)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    account_overrides: dict[str, PMOverride] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _overrides_assigned(self) -> "PMConfig":
+        unknown = sorted(set(self.account_overrides) - set(self.assignments))
+        if unknown:
+            raise ValueError(f"account_overrides para cuentas sin PM asignado: {unknown}")
+        return self
+
+    def for_account(self, acc: str) -> "PMConfig":
+        o = self.account_overrides.get(acc)
+        if not o:
+            return self
+        return self.model_copy(update={k: v for k, v in o.model_dump().items() if v is not None})
 
     @field_validator("universe")
     @classmethod

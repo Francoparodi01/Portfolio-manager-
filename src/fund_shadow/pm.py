@@ -101,7 +101,7 @@ def build_packet(engine, acc: str, now: datetime) -> dict:
     from .gems import compact
     from .technical import load_for_engine, view_for
     from .xdesk import news_for
-    cfg, pmc, st = engine.cfg, engine.cfg.pm, engine.store
+    cfg, pmc, st = engine.cfg, engine.cfg.pm.for_account(acc), engine.store
     debates = load_for_engine(engine) if cfg.technical.feed_pm else []
     today = now.astimezone(NY).date()
     held = {p.symbol: p for p in st.open_positions(acc)
@@ -201,7 +201,7 @@ def parse_decision(content: str) -> PMDecision:
 
 def plan_from_decisions(engine, acc: str, packet: dict, dec: PMDecision, now: datetime, source: str,
                         plan_id: str) -> tuple[dict, list[str]]:
-    pmc = engine.cfg.pm
+    pmc = engine.cfg.pm.for_account(acc)
     by = {c["symbol"]: c for c in packet["candidates"]}
     notes, actions, selling, seen = [], [], set(), set()
     for d in dec.decisions:
@@ -259,7 +259,7 @@ def plan_from_decisions(engine, acc: str, packet: dict, dec: PMDecision, now: da
 def run_pm(engine, acc: str, now: datetime | None = None, transport: Transport | None = None) -> dict:
     now = now or engine.clock()
     cfg, st = engine.cfg, engine.store
-    mode = cfg.pm.assignments.get(acc)
+    mode, pmc = cfg.pm.assignments.get(acc), cfg.pm.for_account(acc)
     if mode is None or st.account_row(acc) is None:
         return {"account_id": acc, "status": "NO_ASSIGNMENT"}
     plan_id = f"{iso_week_key(now.astimezone(NY).date())}-{acc}-pm"
@@ -272,9 +272,9 @@ def run_pm(engine, acc: str, now: datetime | None = None, transport: Transport |
     packet = build_packet(engine, acc, now)
     llm_res: LLMResult | None = None
     if mode == "rules":
-        dec, status, source = rules_decisions(packet, cfg.pm.max_new_positions_per_week), "VALID", "pm_rules"
+        dec, status, source = rules_decisions(packet, pmc.max_new_positions_per_week), "VALID", "pm_rules"
     else:
-        sys_msg = SYSTEM_PROMPT.format(risk=pkey(cfg.risk_per_position_pct), max_new=cfg.pm.max_new_positions_per_week)
+        sys_msg = SYSTEM_PROMPT.format(risk=pkey(cfg.risk_per_position_pct), max_new=pmc.max_new_positions_per_week)
         messages = [{"role": "system", "content": sys_msg},
                     {"role": "user", "content": "PACKET:\n" + json.dumps(packet, sort_keys=True, ensure_ascii=False)}]
         llm_res = call_llm(transport or HttpTransport(), messages, cfg.pm.llm)

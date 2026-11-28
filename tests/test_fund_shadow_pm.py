@@ -277,3 +277,36 @@ def test_lowercase_openrouter_env_is_accepted(tmp_path, monkeypatch):
     monkeypatch.setattr(HttpTransport, "_post", staticmethod(fake_post))
     eng, _ = build(tmp_path)
     assert run_pm(eng, "AGENTS_100")["status"] == "VALID" and seen["Authorization"] == "Bearer sk-or-minuscula"
+
+
+# ---------------------------------------------------------------- parámetros por cuenta (variante hacia adelante)
+def test_account_override_widens_stop_only_for_that_account(tmp_path):
+    from src.fund_shadow.pm import build_packet
+    eng, clock = build(tmp_path, assignments={"RULES_100": "rules", "AGENTS_100": "rules"},
+                       account_overrides={"AGENTS_100": {"stop_atr_mult": "3", "trailing_atr_mult": "3.5"}})
+    eng.sync(["NVDA", "AMD", "VRT", "SPY"])
+    base = build_packet(eng, "RULES_100", clock.now)
+    wide = build_packet(eng, "AGENTS_100", clock.now)
+    assert base["constraints"]["stop_atr_mult"] == "2" and wide["constraints"]["stop_atr_mult"] == "3"
+    assert wide["constraints"]["trailing_atr_mult"] == "3.5"
+    b = {c["symbol"]: c["rules"] for c in base["candidates"]}["NVDA"]
+    w = {c["symbol"]: c["rules"] for c in wide["candidates"]}["NVDA"]
+    assert Decimal(w["proposed_stop"]) < Decimal(b["proposed_stop"])
+    assert eng.cfg.pm.for_account("RULES_100") is eng.cfg.pm
+
+
+def test_account_override_requires_assigned_account():
+    with pytest.raises(ValueError, match="sin PM asignado"):
+        FundConfig.model_validate({"pm": {"assignments": {"RULES_100": "rules"},
+                                          "account_overrides": {"OTRA": {"stop_atr_mult": "3"}}}})
+
+
+def test_shipped_config_has_stop3_forward_account():
+    from pathlib import Path
+    cfg = FundConfig.model_validate(json.loads(
+        (Path(__file__).resolve().parents[1] / "config/fund_shadow.json").read_text(encoding="utf-8")))
+    acc = {a.account_id: a for a in cfg.accounts}
+    assert acc["RULES_STOP3"].core_pct == 0 and cfg.pm.assignments["RULES_STOP3"] == "rules"
+    pmc = cfg.pm.for_account("RULES_STOP3")
+    assert (pmc.stop_atr_mult, pmc.trailing_atr_mult) == (Decimal("3"), Decimal("3.5"))
+    assert pmc.max_new_positions_per_week == cfg.pm.max_new_positions_per_week

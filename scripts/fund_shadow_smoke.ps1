@@ -85,7 +85,7 @@ Run "tests" @("sh", "-c", ("python -m pip install --user -q pytest >/dev/null 2>
               "tests/test_fund_shadow_technical.py"))
 Run "precios (yfinance)" (@("python", "scripts/run_fund_shadow.py") + $db + @("run"))
 Run "gemas (SEC)" (@("python", "scripts/run_fund_shadow.py") + $db + @("gems", "--print"))
-Run "PM reglas" (@("python", "scripts/run_fund_shadow.py") + $db + @("pm", "--account", "RULES_100"))
+Run "PM reglas" (@("python", "scripts/run_fund_shadow.py") + $db + @("pm", "--account", "RULES_100", "--account", "RULES_STOP3"))
 Run "PM LLM (OpenRouter gratis)" (@("python", "scripts/run_fund_shadow.py") + $db + @("pm", "--account", "AGENTS_100"))
 if ($XUrl) { Run "X (oEmbed)" (@("python", "scripts/run_fund_shadow.py") + $db + @("x", "add", $XUrl)) }
 if ($TechDir -and (Test-Path $TechDir)) {

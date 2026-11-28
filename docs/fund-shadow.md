@@ -12,6 +12,7 @@ append-only en `output/fund-shadow/fund_shadow.sqlite3`.
 | `RULES_100` | 0% | Control: PM determinista de reglas. Mide si el LLM le agrega algo a una regla simple. |
 | `AGENTS_100` | 0% | Todo el aporte lo maneja el PM LLM. |
 | `CORE_SAT` | 70% | Núcleo SPY + satélite del PM LLM con el 30% de cada aporte. |
+| `RULES_STOP3` | 0% | Prueba hacia adelante: mismo PM de reglas con stop 3 ATR y trailing 3,5 ATR (`pm.account_overrides`). Fue la mejor en validación 2025–2026 pero no en 2023–2024; sólo reemplaza a la base si le gana en datos nuevos. |
 
 El núcleo no lleva stop, por diseño: es la referencia pasiva. Las reglas del fondo se aplican al satélite.
 
