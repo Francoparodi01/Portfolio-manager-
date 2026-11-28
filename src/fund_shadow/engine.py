@@ -27,6 +27,7 @@ from .store import Position, Store
 
 log = logging.getLogger(__name__)
 HUNDRED = Decimal(100)
+PARK_SOURCE = "park"
 
 
 class FundEngine:
@@ -84,8 +85,25 @@ class FundEngine:
         return cash + val
 
     def _reserved(self, account_id: str, sleeve: str) -> Decimal:
+        """Compras pendientes que comprometen efectivo (el estacionamiento no reserva: se cancela si hace falta)."""
         return sum((D(o["amount_usd"]) for o in self.store.pending_orders(account_id)
-                    if o["side"] == "BUY" and o["sleeve"] == sleeve and o["amount_usd"]), ZERO)
+                    if o["side"] == "BUY" and o["sleeve"] == sleeve and o["amount_usd"]
+                    and o["source_agent"] != PARK_SOURCE), ZERO)
+
+    def parking(self, account_id: str) -> Position | None:
+        """Posición de estacionamiento: core_symbol dentro del satélite."""
+        if not self.cfg.park_idle_cash:
+            return None
+        return self.store.open_position(account_id, "SAT", self.cfg.core_symbol)
+
+    def sat_spendable(self, account_id: str, ts: datetime) -> Decimal:
+        """Efectivo del satélite + lo estacionado (a precio de referencia) - compras pendientes."""
+        cash = self.store.sleeve_cash(account_id, "SAT") - self._reserved(account_id, "SAT")
+        park = self.parking(account_id)
+        if park:
+            px = self.ref_price_at(park.symbol, ts)
+            cash += park.shares * px * (1 - self.slip) if px is not None else park.cost
+        return cash
 
     def _info(self, symbol: str) -> tuple[str | None, str]:
         r = self.store.asset_info(symbol)
@@ -154,11 +172,12 @@ class FundEngine:
         return GateContext(
             cfg=self.cfg, core_pct=self._core_pct(acc), quote_type=qt, asset_name=name,
             ref_price=self.ref_price_at(symbol, ts),
-            cash_available=st.sleeve_cash(acc, "SAT") - self._reserved(acc, "SAT"),
+            cash_available=self.sat_spendable(acc, ts),
             nav_ref=self.nav_at(acc, ts),
             held_shares=pos.shares if pos else ZERO,
             current_stop=st.current_stop(pos.position_id) if pos else None,
-            open_positions=sum(1 for p in st.open_positions(acc) if p.sleeve == "SAT"),
+            open_positions=sum(1 for p in st.open_positions(acc)
+                               if p.sleeve == "SAT" and not (self.cfg.park_idle_cash and p.symbol == self.cfg.core_symbol)),
             pending_sell_shares=pending_sell,
         )
 
@@ -288,6 +307,7 @@ class FundEngine:
             self._fill_orders(acc, d)
             self._stops_targets(acc, d)
             self._expire(acc, d)
+            self._park_idle(acc, d)
             self._nav(acc, d)
             st.commit()
         except Exception:
@@ -368,7 +388,10 @@ class FundEngine:
         st = self.store
         open_ts = session_open(d)
         orders = [o for o in st.pending_orders(acc) if datetime.fromisoformat(o["ts_decision"]) < open_ts]
-        orders.sort(key=lambda o: (o["side"] != "SELL", o["ts_decision"], o["order_id"]))
+        # ventas primero; después compras; el estacionamiento al final, con lo que sobre
+        orders.sort(key=lambda o: (o["side"] != "SELL", o["source_agent"] == PARK_SOURCE, o["ts_decision"],
+                                   o["order_id"]))
+        unparked = False
         for o in orders:
             bar = st.bar(o["symbol"], d)
             if bar is None:
@@ -376,8 +399,65 @@ class FundEngine:
             f = st.split_factor(o["order_id"])
             if o["side"] == "SELL":
                 self._fill_sell(acc, o, bar, f, d)
+                continue
+            if not unparked and o["sleeve"] == "SAT":
+                unparked = True
+                self._unpark(acc, d, [x for x in orders if x["side"] == "BUY" and x["sleeve"] == "SAT"
+                                       and x["source_agent"] != PARK_SOURCE])
+            if o["source_agent"] == PARK_SOURCE:
+                self._fill_park(acc, o, bar, d)
             else:
                 self._fill_buy(acc, o, bar, f, d)
+
+    def _unpark(self, acc: str, d: date, buys: list):
+        """Si las compras del día no entran en el efectivo, vende lo estacionado necesario a la apertura."""
+        park = self.parking(acc)
+        if not park or not buys:
+            return
+        need = sum((D(o["amount_usd"]) for o in buys if o["amount_usd"]), ZERO)
+        short = need - self.store.sleeve_cash(acc, "SAT")
+        bar = self.store.bar(park.symbol, d)
+        if short <= 0 or bar is None:
+            return
+        price = bar.open * (1 - self.slip)
+        shares = min(park.shares, q_shares(short / price * Decimal("1.002")) + Decimal("0.00000001"))
+        if park.shares - shares <= EPS:
+            shares = park.shares
+        self._fill(None, acc, park.position_id, "SAT", park.symbol, "SELL", d, "PARK_OUT", bar.open, price, shares,
+                   self.cfg.fee_usd, "liberar efectivo estacionado para compras del PM")
+
+    def _fill_park(self, acc: str, o, bar, d: date):
+        st = self.store
+        cash = st.sleeve_cash(acc, "SAT") - self.cfg.fee_usd
+        amount = min(D(o["amount_usd"]), cash)
+        if amount < max(self.cfg.min_order_usd, Decimal("0.01")):
+            self._event(o["order_id"], "CANCELLED", session_open(d), d, {"reason": "SIN_EFECTIVO_OCIOSO"})
+            return
+        price = bar.open * (1 + self.slip)
+        shares = q_shares(amount / price)
+        if shares <= 0:
+            self._event(o["order_id"], "CANCELLED", session_open(d), d, {"reason": "CANTIDAD_CERO"})
+            return
+        park = self.parking(acc)
+        pid = park.position_id if park else st.next_position_id(acc, "SAT", o["symbol"])
+        self._fill(o["order_id"], acc, pid, "SAT", o["symbol"], "BUY", d, "PARK_IN", bar.open, price, shares,
+                   self.cfg.fee_usd, "estacionar efectivo ocioso del satélite")
+        self._event(o["order_id"], "FILLED", session_open(d), d, {"shares": shares, "price": price, "rule": "PARK_IN"})
+
+    def _park_idle(self, acc: str, d: date):
+        """Al cierre: el efectivo del satélite que no está comprometido se estaciona en la próxima apertura."""
+        if not self.cfg.park_idle_cash or self._core_pct(acc) >= 100:
+            return
+        st = self.store
+        idle = st.sleeve_cash(acc, "SAT") - self._reserved(acc, "SAT")
+        if idle <= max(self.cfg.min_order_usd, self.cfg.fee_usd + Decimal("1")):
+            return
+        ts = session_close(d) + timedelta(minutes=45)
+        sym = self.cfg.core_symbol
+        self._insert_order(f"PARK:{acc}:{d.isoformat()}", acc, None, "SAT", sym, "BUY", "MARKET", "DAY",
+                           amount=q_money(idle), shares=None, sell_all=False, limit=None, stop=None, targets=[],
+                           ts=ts, ref=self.ref_price_at(sym, ts), reason="estacionar efectivo ocioso",
+                           source=PARK_SOURCE, accepted=True, reasons=[])
 
     def _fill_buy(self, acc, o, bar, f: Decimal, d: date):
         st = self.store

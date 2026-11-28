@@ -9,7 +9,10 @@ param(
     [string]$EnvFile = "$env:USERPROFILE\OneDrive\Escritorio\backend\cocos_copilot\.env",
     [string]$SecUserAgent = "",
     [string]$XUrl = "",
-    [switch]$SkipBacktest
+    [switch]$SkipBacktest,
+    [switch]$Variants,
+    # salidas del technical desk (sólo lectura); se montan si existen
+    [string]$TechDir = "$env:USERPROFILE\OneDrive\Escritorio\backend\cocos_copilot\output\technical-desk-eval"
 )
 $ErrorActionPreference = "Continue"
 # Python escribe UTF-8: sin esto la consola muestra "ÔÇö" en vez de "—"
@@ -32,8 +35,9 @@ function Run([string]$title, [string[]]$cmd) {
               "-e", "FUND_SHADOW_ENABLED=true", "-e", "SEC_USER_AGENT=$SecUserAgent", "-e", "PYTHONPATH=/app",
               "-v", "${wt}:/app", "-w", "/app",
               "-v", "fund_shadow_smoke_db:/app/output/fund-shadow-smoke",
-              "-v", "fund_shadow_smoke_cache:/app/output/fund-shadow",
-              $Image) + $cmd
+              "-v", "fund_shadow_smoke_cache:/app/output/fund-shadow")
+    if ($TechDir -and (Test-Path $TechDir)) { $dargs += @("-v", "${TechDir}:/app/output/technical-desk-eval:ro") }
+    $dargs = $dargs + @($Image) + $cmd
     # stderr de docker y python como texto: si no, PowerShell 5.1 lo muestra como error rojo
     & docker @dargs 2>&1 | ForEach-Object {
         $t = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
@@ -77,15 +81,23 @@ $db = @("--db", ("output/fund-shadow-smoke/fs_" + (Get-Date -Format "yyyyMMdd_HH
 # pytest no está en la imagen: se instala al vuelo en el contenedor descartable
 Run "tests" @("sh", "-c", ("python -m pip install --user -q pytest >/dev/null 2>&1 && python -m pytest -q -p no:cacheprovider " +
               "tests/test_fund_shadow.py tests/test_fund_shadow_providers.py tests/test_fund_shadow_pm.py " +
-              "tests/test_fund_shadow_gems.py tests/test_fund_shadow_x.py tests/test_fund_shadow_backtest.py"))
+              "tests/test_fund_shadow_gems.py tests/test_fund_shadow_x.py tests/test_fund_shadow_backtest.py " +
+              "tests/test_fund_shadow_technical.py"))
 Run "precios (yfinance)" (@("python", "scripts/run_fund_shadow.py") + $db + @("run"))
 Run "gemas (SEC)" (@("python", "scripts/run_fund_shadow.py") + $db + @("gems", "--print"))
 Run "PM reglas" (@("python", "scripts/run_fund_shadow.py") + $db + @("pm", "--account", "RULES_100"))
 Run "PM LLM (OpenRouter gratis)" (@("python", "scripts/run_fund_shadow.py") + $db + @("pm", "--account", "AGENTS_100"))
 if ($XUrl) { Run "X (oEmbed)" (@("python", "scripts/run_fund_shadow.py") + $db + @("x", "add", $XUrl)) }
+if ($TechDir -and (Test-Path $TechDir)) {
+    Run "cruce con el technical desk" (@("python", "scripts/run_fund_shadow.py") + $db + @("technical"))
+} else { Log "`n(technical desk: no encontré $TechDir, salteo el cruce)" }
 Run "llamadas a agentes" (@("python", "scripts/run_fund_shadow.py") + $db + @("runs"))
 Run "estado" (@("python", "scripts/run_fund_shadow.py") + $db + @("status"))
-if (-not $SkipBacktest) {
+if ($Variants) {
+    Run "variantes PM de reglas (ETFs, validación fuera de muestra)" @("python", "scripts/backtest_fund_shadow_rules.py",
+        "--universe", "etf", "--start", "2023-01-03", "--variants", "--workers", "4",
+        "--out", ("output/fund-shadow-smoke/variants-etf-" + (Get-Date -Format "yyyyMMddHHmmss")))
+} elseif (-not $SkipBacktest) {
     Run "backtest PM de reglas (ETFs)" @("python", "scripts/backtest_fund_shadow_rules.py", "--universe", "etf",
         "--start", "2023-01-03", "--out", ("output/fund-shadow-smoke/backtest-etf-" + (Get-Date -Format "yyyyMMddHHmmss")))
 }

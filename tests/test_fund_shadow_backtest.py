@@ -56,3 +56,18 @@ def test_block_bootstrap_centered():
     x = [0.01, -0.01] * 30
     bs = block_bootstrap(x, 4, 300, 1)
     assert len(bs) == 300 and abs(sum(bs) / len(bs)) < 0.002
+
+
+def test_variants_walk_forward(tmp_path, monkeypatch):
+    from src.fund_shadow import backtest as bt
+    monkeypatch.setattr(bt, "IN_SAMPLE_END", date(2025, 8, 29))
+    monkeypatch.setattr(bt, "OUT_OF_SAMPLE_START", date(2025, 9, 1))
+    monkeypatch.setattr(bt, "VARIANTS", {"sin_estacionar": {"park": False}, "base": {}, "max4": {"max_new": 4}})
+    p = Params(start=date(2025, 6, 2), end=date(2025, 11, 28), symbols=["XLK", "XLE", "XLU"], bootstrap=100)
+    rows = bt.run_variants(p, _prov(), tmp_path / "v", workers=1)
+    assert {(r["variant"], r["split"]) for r in rows} == {(v, s) for v in ("sin_estacionar", "base", "max4")
+                                                         for s in ("in_sample", "out_of_sample")}
+    md = (tmp_path / "v" / "variants.md").read_text()
+    assert "validación fuera de muestra" in md and "| max4 |" in md
+    by = {(r["variant"], r["split"]): r for r in rows}
+    assert by[("base", "in_sample")]["exposure"] > by[("sin_estacionar", "in_sample")]["exposure"]

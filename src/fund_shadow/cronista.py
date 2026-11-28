@@ -203,7 +203,8 @@ def weekly_report(store: Store, cfg: FundConfig, week_key: str | None = None, ge
             stop = store.current_stop(p.position_id)
             consumed = store.consumed_targets(p.position_id)
             nxt = [t for t in store.current_targets(p.position_id) if pkey(t["price"]) not in consumed]
-            L.append(f"| {a} | {p.symbol} | {fmt_num(p.shares)} | {fmt_usd(p.avg_cost)} | {fmt_usd(px)} | "
+            label = f"{p.symbol} (estacionado)" if cfg.park_idle_cash and p.symbol == cfg.core_symbol else p.symbol
+            L.append(f"| {a} | {label} | {fmt_num(p.shares)} | {fmt_usd(p.avg_cost)} | {fmt_usd(px)} | "
                      f"{fmt_pct(px / p.avg_cost - 1) if p.avg_cost > 0 else 'n/d'} | {fmt_usd(stop)} | "
                      f"{fmt_pct(stop / px - 1) if stop and px else 'n/d'} | "
                      f"{fmt_usd(D(nxt[0]['price'])) if nxt else '—'} |")

@@ -53,6 +53,7 @@ class Params:
     bootstrap: int = 2000
     block_weeks: int = 4
     seed: int = 17
+    park: bool = True
 
 
 def build_config(p: Params, db_path: str) -> FundConfig:
@@ -60,7 +61,7 @@ def build_config(p: Params, db_path: str) -> FundConfig:
     return FundConfig.model_validate({
         "db_path": db_path, "start_date": p.start.isoformat(), "deposit_usd": str(p.deposit),
         "risk_per_position_pct": str(p.risk_pct), "slippage_pct": str(p.slippage_pct), "fee_usd": str(p.fee_usd),
-        "plan_max_backdate_minutes": 60,
+        "plan_max_backdate_minutes": 60, "park_idle_cash": p.park,
         "accounts": [{"account_id": a, "core_pct": c} for a, c in ACCOUNTS],
         "pm": {"universe": syms, "assignments": {"RULES_100": "rules", "CORE_SAT_RULES": "rules"},
                "max_new_positions_per_week": p.max_new, "stop_atr_mult": str(p.stop_atr),
@@ -298,4 +299,80 @@ def report_md(s: dict) -> str:
           "- Probar muchas combinaciones de parámetros y quedarse con la mejor es sobreajuste: los parámetros se fijan antes.",
           "- No aplica al PM con LLM: el modelo conoce el período (leakage); a ese se lo mide sólo hacia adelante.",
           "", f"<sub>{s['engine']} · código {s['code_hash']}</sub>", ""]
+    return "\n".join(L)
+
+
+# ---------------------------------------------------------------- variantes con validación fuera de muestra
+# Fijadas ANTES de mirar resultados. No agregar variantes después de ver el reporte: eso es sobreajuste.
+VARIANTS = {
+    "sin_estacionar": {"park": False},                       # cómo estaba: efectivo ocioso en cash
+    "base": {},                                              # estacionando en SPY, stop 2 ATR, 2 nuevas/semana
+    "stop3": {"stop_atr": Decimal("3"), "trail_atr": Decimal("3.5")},
+    "max4": {"max_new": 4},
+    "stop3_max4": {"stop_atr": Decimal("3"), "trail_atr": Decimal("3.5"), "max_new": 4},
+}
+IN_SAMPLE_END = date(2024, 12, 31)
+OUT_OF_SAMPLE_START = date(2025, 1, 2)
+
+
+def _run_one(args):
+    name, split, p, provider, out = args
+    s = replay(p, provider, out)
+    r, b = s["accounts"]["RULES_100"], s["accounts"]["BENCH_SPY"]
+    e = r.get("excess") or {}
+    return {"variant": name, "split": split, "start": p.start.isoformat(), "end": p.end.isoformat(),
+            "twr": r.get("twr"), "bench_twr": b.get("twr"), "max_dd": r.get("max_dd"), "bench_dd": b.get("max_dd"),
+            "exposure": r.get("exposure"), "excess": e.get("annualized"), "ci": e.get("ci95_annualized"),
+            "p_gt_0": e.get("p_gt_0"), "trades": (r.get("trades") or {}).get("n"),
+            "win_rate": (r.get("trades") or {}).get("win_rate"),
+            "extreme": r.get("extreme_days"), "blocked": s.get("blocked")}
+
+
+def run_variants(base: Params, provider, out_dir: Path, workers: int = 4) -> list[dict]:
+    from concurrent.futures import ProcessPoolExecutor
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tasks = []
+    for name, over in VARIANTS.items():
+        for split, (a, b) in {"in_sample": (base.start, IN_SAMPLE_END),
+                              "out_of_sample": (OUT_OF_SAMPLE_START, base.end)}.items():
+            p = Params(**{**base.__dict__, **over, "start": a, "end": b})
+            tasks.append((name, split, p, provider, out_dir / name / split))
+    with ProcessPoolExecutor(max_workers=max(1, workers)) as ex:
+        rows = list(ex.map(_run_one, tasks))
+    (out_dir / "variants.json").write_text(json.dumps(rows, indent=2, default=str), encoding="utf-8")
+    (out_dir / "variants.md").write_text(variants_md(rows, base), encoding="utf-8")
+    return rows
+
+
+def variants_md(rows: list[dict], base: Params) -> str:
+    by = {(r["variant"], r["split"]): r for r in rows}
+    bi, bo = by.get(("base", "in_sample")), by.get(("base", "out_of_sample"))
+    L = ["# Variantes del PM de reglas — validación fuera de muestra (simulación con dinero ficticio)", "",
+         f"Universo `{base.universe}`. Se elige con {base.start} → {IN_SAMPLE_END} y se valida con "
+         f"{OUT_OF_SAMPLE_START} → {base.end}. Las variantes se fijaron antes de ver resultados.", "",
+         "| Variante | Exceso vs SPY (elección) | Exceso vs SPY (validación) | IC 95% validación | TWR validación "
+         "| TWR SPY | Máx. caída | Invertido | Op. | Veredicto |",
+         "|---|---:|---:|---|---:|---:|---:|---:|---:|---|"]
+    for name in VARIANTS:
+        i, o = by.get((name, "in_sample")), by.get((name, "out_of_sample"))
+        if not i or not o:
+            continue
+        ci = f"[{fmt_pct(o['ci'][0])}; {fmt_pct(o['ci'][1])}]" if o.get("ci") else "n/d"
+        if name in ("base", "sin_estacionar"):
+            verdict = "referencia"
+        else:
+            better = (i["excess"] or -9) > (bi["excess"] or -9) and (o["excess"] or -9) > (bo["excess"] or -9)
+            beats = bool(o.get("ci")) and o["ci"][0] > 0
+            verdict = ("le gana a SPY con evidencia" if beats else
+                       "mejora a la base en ambos tramos (sin evidencia vs SPY)" if better else "rechazada")
+        L.append(f"| {name} | {fmt_pct(i['excess'])} | {fmt_pct(o['excess'])} | {ci} | {fmt_pct(o['twr'])} | "
+                 f"{fmt_pct(o['bench_twr'])} | {fmt_pct(o['max_dd'])} | {fmt_pct(o['exposure'], False)} | "
+                 f"{o['trades'] or 0} | {verdict} |")
+    L += ["", "## Días extremos (validación)", ""]
+    for name in VARIANTS:
+        o = by.get((name, "out_of_sample"))
+        if o and o.get("extreme"):
+            L.append(f"- {name}: peores " + ", ".join(f"{d} {fmt_pct(r)}" for d, r in o["extreme"]["worst"]))
+    L += ["", "Una variante sólo se adopta si mejora a la base en los dos tramos. 'Le gana a SPY' exige además que "
+          "el IC 95% del tramo de validación no cruce cero.", ""]
     return "\n".join(L)

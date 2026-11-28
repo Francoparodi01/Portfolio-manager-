@@ -66,6 +66,8 @@ def main(argv=None) -> int:
     rep.add_argument("--print", action="store_true")
     sub.add_parser("status")
     sub.add_parser("runs", help="últimas llamadas a agentes: estado, tokens y error")
+    tp = sub.add_parser("technical", help="cruce con el technical desk: cómo resuelven sus debates vs el PM de reglas")
+    tp.add_argument("--glob", action="append", help="evaluation.json del desk (reemplaza los de la config)")
     a = ap.parse_args(argv)
 
     cfg = load_config(a.config)
@@ -129,6 +131,21 @@ def main(argv=None) -> int:
             print(write_weekly_report(eng, a.week))
     elif a.cmd == "status":
         print(status_text(eng.store, cfg))
+    elif a.cmd == "technical":
+        from src.fund_shadow.technical import load_debates, scorecard, scorecard_md
+        debates = load_debates(a.glob or cfg.technical.eval_globs, ROOT)
+        if not debates:
+            print("no hay debates del technical desk:", a.glob or cfg.technical.eval_globs)
+            return 6
+        sc = scorecard(eng, debates)
+        md = scorecard_md(sc)
+        out = Path(cfg.db_path).parent / "technical" / f"scorecard_{clock().strftime('%Y%m%dT%H%M%S')}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
+        (out.with_suffix(".json")).write_text(json.dumps(sc, indent=2, ensure_ascii=False, default=str),
+                                               encoding="utf-8")
+        print(md)
+        print(f"salidas: {out}")
     elif a.cmd == "runs":
         rows = eng.store.q("SELECT ts, account_id, agent, mode, model_resolved, status, finish_reason, attempts, "
                            "tokens_in, tokens_out, elapsed_ms, error FROM agent_runs ORDER BY id DESC LIMIT 10")

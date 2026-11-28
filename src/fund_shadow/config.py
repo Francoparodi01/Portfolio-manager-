@@ -136,6 +136,16 @@ class XConfig(BaseModel):
         "reuters.com", "bloomberg.com", "wsj.com", "ft.com", "cnbc.com", "apnews.com", "barrons.com"])
 
 
+class TechnicalConfig(BaseModel):
+    """Cruce con el technical desk (Elliott, Wyckoff, estructura, momentum + moderador)."""
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # rutas relativas a la carpeta de trabajo; vacío = sin cruce (los tests quedan aislados)
+    eval_globs: list[str] = Field(default_factory=list)
+    max_age_days: int = Field(default=10, ge=1, le=60)  # un debate más viejo no entra al paquete
+    feed_pm: bool = True
+
+
 class FundConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -156,12 +166,15 @@ class FundConfig(BaseModel):
     history_lookback_days: int = Field(default=180, ge=10, le=2000)
     vigia_times_art: list[str] = Field(default_factory=lambda: ["12:00", "16:30"])
     weekly_report_weekday: int = Field(default=4, ge=0, le=6)
+    # La plata quieta del satélite se estaciona en core_symbol y se vende primero cuando el PM compra.
+    park_idle_cash: bool = True
     blocked_symbols: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED))
     allowed_exceptions: list[str] = Field(default_factory=list)
     accounts: list[AccountConfig]
     pm: PMConfig = Field(default_factory=PMConfig)
     gems: GemsConfig = Field(default_factory=GemsConfig)
     x: XConfig = Field(default_factory=XConfig)
+    technical: TechnicalConfig = Field(default_factory=TechnicalConfig)
 
     @field_validator("core_symbol")
     @classmethod

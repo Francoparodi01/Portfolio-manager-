@@ -130,6 +130,20 @@ python scripts/backtest_fund_shadow_rules.py --universe growth22 --start 2023-01
 - Exceso semanal vs SPY con IC 95% por bootstrap de bloques de 4 semanas.
 - `etf` usa 20 ETFs sectoriales. `growth22` son ganadores elegidos en 2026 y el reporte lo marca como sesgado.
 - El PM con LLM no se backtestea (leakage).
+- Velas inválidas (precio ≤ 0, máximo < mínimo, apertura/cierre fuera de rango) se descartan y se reportan.
+- Efectivo ocioso del satélite: se estaciona en SPY al cierre y se vende lo justo antes de una compra del PM
+  (`park_idle_cash`, reglas `PARK_IN`/`PARK_OUT`). `--no-park` lo apaga.
+- `--variants`: 5 variantes fijadas de antemano (`sin_estacionar`, `base`, `stop3`, `max4`, `stop3_max4`), elegidas con
+  2023–2024 y validadas con 2025 en adelante. Se adopta una sólo si mejora a la base en los dos tramos; "le gana a SPY"
+  exige además IC 95% de validación > 0. Salida: `variants.md` y `variants.json`.
+
+## Cruce con el technical desk (`technical.py`)
+
+- Lee los `evaluation.json` del desk (`technical.eval_globs`). Si un debate aparece varias veces, gana el de datos más nuevos.
+- Al PM con LLM le llega un bloque `technical` por candidato: sólo la predicción (dirección, niveles, horizonte, votos por
+  rol) del último debate con corte ≤ hoy y de hasta `max_age_days`. Nunca el estado resuelto ni el movimiento posterior.
+- `python scripts/run_fund_shadow.py technical`: cómo resolvió cada llamada del moderador (acierto, error, vencida,
+  abierta) y si coincide con el PM de reglas en la misma fecha. Es evaluación; no entra a ninguna decisión.
 
 ## Horarios (ART)
 

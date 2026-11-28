@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.fund_shadow.backtest import UNIVERSES, Params, preload, replay  # noqa: E402
+from src.fund_shadow.backtest import UNIVERSES, Params, preload, replay, run_variants  # noqa: E402
 from src.fund_shadow.prices import CsvPriceProvider, YFinanceProvider  # noqa: E402
 
 
@@ -35,11 +35,14 @@ def main(argv=None) -> int:
     ap.add_argument("--slippage", type=Decimal, default=Decimal("0.15"))
     ap.add_argument("--prices-csv", type=Path, help="precios offline en vez de yfinance")
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--variants", action="store_true", help="variantes fijas con validación fuera de muestra")
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--no-park", action="store_true", help="efectivo ocioso en cash (como antes)")
     a = ap.parse_args(argv)
 
     syms = [s.strip().upper() for s in a.symbols.split(",")] if a.symbols else None
     p = Params(start=a.start, end=a.end, universe=a.universe, symbols=syms, risk_pct=a.risk, max_new=a.max_new,
-               stop_atr=a.stop_atr, trail_atr=a.trail_atr, slippage_pct=a.slippage)
+               stop_atr=a.stop_atr, trail_atr=a.trail_atr, slippage_pct=a.slippage, park=not a.no_park)
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{'custom' if syms else a.universe}"
     out = a.out or ROOT / "output" / "fund-shadow-backtests" / run_id
     universe = (syms or UNIVERSES[a.universe]) + ["SPY"]
@@ -49,6 +52,12 @@ def main(argv=None) -> int:
     empty = [s for s in universe if not prov.bars(s, a.start - timedelta(days=400), a.end)]
     if empty:
         print("sin precios:", ", ".join(empty))
+    if a.variants:
+        print(f"corriendo variantes en paralelo ({a.workers} procesos)...", flush=True)
+        rows = run_variants(p, prov, out, a.workers)
+        print((out / "variants.md").read_text(encoding="utf-8"))
+        print(f"\nsalidas: {out}")
+        return 3 if any(r.get("blocked") for r in rows) else 0
     summary = replay(p, prov, out, progress=lambda d, i, n: print(f"  {d} ({i}/{n})", flush=True))
     print((out / "report.md").read_text(encoding="utf-8"))
     print(f"\nsalidas: {out}")

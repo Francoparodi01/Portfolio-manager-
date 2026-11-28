@@ -37,6 +37,9 @@ Your job: choose one action per candidate: BUY, SELL (only if held), HOLD (held,
   valuation, drawdown, why it fell and risks. Weigh it with the technical data; a gem can still be a bad entry today.
 - Some candidates carry a 'news' block: claims from posts curated by the owner, kept ONLY if corroborated by an SEC
   filing or a primary source. Treat them as context, not as a signal by themselves.
+- Some candidates carry a 'technical' block: the latest call of the technical desk (Elliott, Wyckoff, structure and
+  momentum analysts plus a moderator) made on or before today, with levels and horizon. It is an opinion, not a fact;
+  ABSTAIN means the desk saw no clear setup.
 - The 'rules' block is a deterministic trend-following baseline. You may agree or disagree, but justify it with packet fields.
 - When evidence is weak or mixed, prefer HOLD or SKIP. Doing nothing is a valid decision.
 - conviction: integer 1 (weak) to 5 (strong).
@@ -96,10 +99,15 @@ def pm_universe(engine, now: datetime) -> tuple[list[str], dict[str, dict], str 
 
 def build_packet(engine, acc: str, now: datetime) -> dict:
     from .gems import compact
+    from .technical import load_for_engine, view_for
     from .xdesk import news_for
     cfg, pmc, st = engine.cfg, engine.cfg.pm, engine.store
-    held = {p.symbol: p for p in st.open_positions(acc) if p.sleeve == "SAT"}
+    debates = load_for_engine(engine) if cfg.technical.feed_pm else []
+    today = now.astimezone(NY).date()
+    held = {p.symbol: p for p in st.open_positions(acc)
+            if p.sleeve == "SAT" and not (cfg.park_idle_cash and p.symbol == cfg.core_symbol)}
     universe, cards, gems_run = pm_universe(engine, now)
+    universe = [u for u in universe if not (cfg.park_idle_cash and u == cfg.core_symbol)]
     symbols = list(dict.fromkeys(universe + sorted(held)))
     cands, positions = [], []
     for s in symbols:
@@ -117,6 +125,9 @@ def build_packet(engine, acc: str, now: datetime) -> dict:
         news = news_for(st, s, now, cfg.x.news_window_days)
         if news:
             cand["news"] = news
+        tv = view_for(debates, s, today, cfg.technical.max_age_days) if debates else None
+        if tv:
+            cand["technical"] = tv
         cands.append(cand)
         if pos:
             consumed = st.consumed_targets(pos.position_id)
@@ -136,8 +147,8 @@ def build_packet(engine, acc: str, now: datetime) -> dict:
                              "stop_atr_mult": pmc.stop_atr_mult, "trailing_atr_mult": pmc.trailing_atr_mult,
                              "targets_r": [t.model_dump() for t in pmc.targets_r]}),
         "account": _ser({"nav": engine.nav_at(acc, now).quantize(Decimal("0.01")),
-                         "satellite_cash_available": (st.sleeve_cash(acc, "SAT")
-                                                      - engine._reserved(acc, "SAT")).quantize(Decimal("0.01")),
+                         "satellite_cash_available": engine.sat_spendable(acc, now).quantize(Decimal("0.01")),
+                         "idle_cash_parked_in": cfg.core_symbol if cfg.park_idle_cash else None,
                          "open_positions": len(held)}),
         "positions": positions,
         "candidates": cands,
@@ -254,7 +265,8 @@ def run_pm(engine, acc: str, now: datetime | None = None, transport: Transport |
     plan_id = f"{iso_week_key(now.astimezone(NY).date())}-{acc}-pm"
     if st.q("SELECT 1 FROM plans WHERE plan_id=?", (plan_id,)):
         return {"account_id": acc, "status": "ALREADY_APPLIED", "plan_id": plan_id}
-    held = [p.symbol for p in st.open_positions(acc) if p.sleeve == "SAT"]
+    held = [p.symbol for p in st.open_positions(acc)
+            if p.sleeve == "SAT" and not (cfg.park_idle_cash and p.symbol == cfg.core_symbol)]
     universe, _, _ = pm_universe(engine, now)
     engine.sync(list(dict.fromkeys(universe + held + [cfg.core_symbol])), now.astimezone(NY).date())
     packet = build_packet(engine, acc, now)

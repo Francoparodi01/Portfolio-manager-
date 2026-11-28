@@ -64,6 +64,8 @@ def check_buy(a: BuyAction, ctx: GateContext) -> GateDecision:
     reasons = symbol_reasons(cfg, a.symbol, ctx.quote_type, ctx.asset_name)
     if ctx.core_pct >= 100:
         reasons.append("CUENTA_NO_DISCRECIONAL")
+    if cfg.park_idle_cash and a.symbol == cfg.core_symbol:
+        reasons.append("SIMBOLO_RESERVADO_PARA_EL_ESTACIONAMIENTO")
     if ctx.ref_price is None or ctx.ref_price <= 0:
         reasons.append("SIN_PRECIO_DE_REFERENCIA")
         return GateDecision(False, reasons)
@@ -123,6 +125,8 @@ def check_buy(a: BuyAction, ctx: GateContext) -> GateDecision:
 
 def check_sell(a: SellAction, ctx: GateContext) -> GateDecision:
     reasons = []
+    if ctx.cfg.park_idle_cash and a.symbol == ctx.cfg.core_symbol:
+        return GateDecision(False, ["SIMBOLO_RESERVADO_PARA_EL_ESTACIONAMIENTO"])
     free = ctx.held_shares - ctx.pending_sell_shares
     if ctx.held_shares <= 0:
         reasons.append("SIN_POSICION")

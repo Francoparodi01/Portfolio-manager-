@@ -150,16 +150,36 @@ class YFinanceProvider:
         return AssetInfo(symbol, qt, info.get("longName") or info.get("shortName") or "")
 
 
+def bar_problem(b: Bar) -> str | None:
+    """Vela imposible: se descarta y se informa (un precio 0 o invertido rompe fills y NAV)."""
+    if min(b.open, b.high, b.low, b.close) <= 0:
+        return "PRECIO_NO_POSITIVO"
+    if b.high < b.low:
+        return "MAXIMO_MENOR_QUE_MINIMO"
+    tol = b.high * Decimal("0.001")
+    if not (b.low - tol <= b.open <= b.high + tol and b.low - tol <= b.close <= b.high + tol):
+        return "APERTURA_O_CIERRE_FUERA_DE_RANGO"
+    return None
+
+
 def sync_prices(store, provider: PriceProvider, symbols: list[str], start: date, end: date,
                 now: datetime) -> dict:
     """Trae velas y eventos; guarda sólo velas finales (cierre + 30'). Primer valor visto gana."""
-    report = {"bars_new": 0, "actions_new": 0, "errors": {}}
+    report = {"bars_new": 0, "actions_new": 0, "errors": {}, "invalid_bars": {}}
     fetched_at = iso(now)
     for sym in sorted(set(symbols)):
         try:
             last = store.last_bar_date(sym)
             s = max(start, last - timedelta(days=7)) if last else start
-            bars = [b for b in provider.bars(sym, s, end) if bar_is_final(b.session_date, now)]
+            bars = []
+            for b in provider.bars(sym, s, end):
+                if not bar_is_final(b.session_date, now):
+                    continue
+                prob = bar_problem(b)
+                if prob:
+                    report["invalid_bars"].setdefault(sym, []).append(f"{b.session_date}:{prob}")
+                    continue
+                bars.append(b)
             acts = provider.actions(sym, s, end)
             store.begin()
             try:

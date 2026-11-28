@@ -112,8 +112,10 @@ def test_deposits_core_split_and_benchmark(tmp_path):
     eng.run()
     st = eng.store
     assert st.total_deposits("BENCH_SPY") == Decimal("200")  # 2 semanas
-    assert st.sleeve_cash("CORE_SAT", "SAT") == Decimal("60")  # 30% de cada aporte queda para el satélite
-    assert st.sleeve_cash("AGENTS_100", "SAT") == Decimal("200")
+    # 30% de cada aporte es del satélite; como está ocioso, queda estacionado en SPY (precio plano, sin slippage)
+    assert eng.sat_spendable("CORE_SAT", clock.now) == Decimal("60")
+    assert eng.sat_spendable("AGENTS_100", clock.now) == Decimal("200")
+    assert eng.parking("AGENTS_100") is not None
     spy = [f for f in fills(eng, "BENCH_SPY") if f["side"] == "BUY"]
     assert [f["session_date"] for f in spy] == [S(0).isoformat(), S(5).isoformat()]
     assert st.sleeve_cash("BENCH_SPY", "CORE") == Decimal("0")
@@ -247,8 +249,8 @@ def test_stop_wins_when_stop_and_target_same_day(tmp_path):
     clock.at(S(2))
     eng.run()
     sells = [f for f in fills(eng) if f["side"] == "SELL"]
-    assert [s["fill_rule"] for s in sells] == ["STOP"]
-    assert not eng.store.open_positions("AGENTS_100")
+    assert [s["fill_rule"] for s in sells if s["symbol"] == "NVDA"] == ["STOP"]
+    assert not [p for p in eng.store.open_positions("AGENTS_100") if p.symbol == "NVDA"]
 
 
 def test_partial_target_then_rest_kept(tmp_path):
@@ -506,3 +508,57 @@ def test_config_benchmark_must_be_full_core():
     with pytest.raises(ValueError):
         FundConfig.model_validate({"start_date": "2026-11-30", "benchmark_account": "AA",
                                    "accounts": [{"account_id": "AA", "core_pct": "50"}]})
+
+
+
+# ---------------------------------------------------------------- estacionamiento del efectivo ocioso
+def test_idle_cash_parked_and_released_for_pm_buy(tmp_path):
+    nvda = mk_bars("NVDA", [100, 100, 100])
+    eng, clock, _ = build(tmp_path, {"SPY": mk_bars("SPY", [100, 100, 100]), "NVDA": nvda,
+                                     "AMD": mk_bars("AMD", [100, 100, 100])})
+    clock.at(S(0))
+    eng.run()  # lunes: depósito de 100 en el satélite, orden de estacionar para la apertura del martes
+    assert eng.store.sleeve_cash("AGENTS_100", "SAT") == Decimal("100") and eng.parking("AGENTS_100") is None
+    r = eng.apply_plan(plan("p1", clock.now, [buy(amount=10, stop=90)]))
+    assert r["actions"][0]["status"] == "ACCEPTED"
+    clock.at(S(1))
+    eng.run()  # martes: la compra del PM sale primero; lo que sobra se estaciona
+    rules = [(f["symbol"], f["fill_rule"]) for f in fills(eng)]
+    assert ("NVDA", "MARKET_OPEN") in rules and ("SPY", "PARK_IN") in rules
+    park = eng.parking("AGENTS_100")
+    assert park.shares == Decimal("0.9") and eng.store.sleeve_cash("AGENTS_100", "SAT") == Decimal("0")
+    clock.at(S(1), 18, 10)
+    r = eng.apply_plan(plan("p2", clock.now, [buy(symbol="AMD", amount=5, stop=90)]))
+    assert r["actions"][0]["status"] == "ACCEPTED"  # el gate cuenta lo estacionado como disponible
+    clock.at(S(2))
+    eng.run()
+    out = [f for f in fills(eng) if f["fill_rule"] == "PARK_OUT"]
+    assert out and D(out[0]["gross"]) >= Decimal("5")  # vendió lo estacionado necesario a la apertura
+
+
+def test_core_symbol_reserved_in_satellite_when_parking(tmp_path):
+    eng, clock, _ = build(tmp_path, {"SPY": mk_bars("SPY", [100] * 3)})
+    clock.at(S(1))
+    eng.run()
+    r = eng.apply_plan(plan("p1", clock.now, [buy(symbol="SPY", amount=5, stop=90),
+                                              {"type": "SELL", "symbol": "SPY", "sell_all": True, "reason": "vender"}]))
+    assert all("SIMBOLO_RESERVADO_PARA_EL_ESTACIONAMIENTO" in a["reasons"] and a["status"] == "REJECTED"
+               for a in r["actions"])
+
+
+def test_parking_can_be_disabled(tmp_path):
+    eng, clock, _ = build(tmp_path, {"SPY": mk_bars("SPY", [100] * 3)}, park_idle_cash=False)
+    clock.at(S(2))
+    eng.run()
+    assert eng.parking("AGENTS_100") is None and eng.store.sleeve_cash("AGENTS_100", "SAT") == Decimal("100")
+
+
+def test_invalid_bars_are_dropped_and_reported(tmp_path):
+    from src.fund_shadow.prices import sync_prices
+    bad = mk_bars("NVDA", [100, (0, 101, 99, 100), (100, 98, 99, 100)])
+    eng, clock, prov = build(tmp_path, {"SPY": mk_bars("SPY", [100] * 3), "NVDA": bad})
+    clock.at(S(2))
+    rep = sync_prices(eng.store, prov, ["NVDA"], MON - timedelta(days=30), S(2), clock.now)
+    assert set(x.split(":")[1] for x in rep["invalid_bars"]["NVDA"]) == {"PRECIO_NO_POSITIVO",
+                                                                          "MAXIMO_MENOR_QUE_MINIMO"}
+    assert eng.store.bar("NVDA", S(1)) is None and eng.store.bar("NVDA", S(0)) is not None

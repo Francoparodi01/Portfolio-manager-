@@ -179,5 +179,10 @@
     "sec_window_before_days": 3,
     "sec_window_after_days": 5,
     "resolve_links": true
+  },
+  "technical": {
+    "eval_globs": ["output/technical-desk-daily/**/evaluation.json", "output/technical-desk-eval/*/evaluation.json"],
+    "max_age_days": 10,
+    "feed_pm": true
   }
 }
