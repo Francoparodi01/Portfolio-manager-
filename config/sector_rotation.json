@@ -1,0 +1,40 @@
+{
+  "benchmark": "SPY",
+  "sectors": {
+    "XLK": "Tecnología",
+    "XLC": "Comunicaciones",
+    "XLY": "Consumo discrecional",
+    "XLP": "Consumo básico",
+    "XLE": "Energía",
+    "XLF": "Financiero",
+    "XLV": "Salud",
+    "XLI": "Industriales",
+    "XLB": "Materiales",
+    "XLRE": "Inmobiliario",
+    "XLU": "Servicios públicos"
+  },
+  "leaders": {
+    "_nota": "Lista editable a mano. Los pesos de los ETF cambian; revisar cada trimestre.",
+    "XLK": ["NVDA", "AAPL", "MSFT", "AVGO", "ORCL", "AMD", "PLTR", "CSCO"],
+    "XLC": ["META", "GOOGL", "NFLX", "DIS", "TMUS"],
+    "XLY": ["AMZN", "TSLA", "HD", "MCD", "BKNG"],
+    "XLF": ["BRK-B", "JPM", "V", "MA", "BAC"],
+    "XLE": ["XOM", "CVX", "COP"],
+    "XLV": ["LLY", "UNH", "JNJ", "ABBV"],
+    "XLI": ["GE", "CAT", "RTX", "UBER"],
+    "XLB": ["LIN", "SHW", "FCX"],
+    "XLP": ["COST", "WMT", "PG", "KO"],
+    "XLRE": ["PLD", "AMT", "EQIX"],
+    "XLU": ["NEE", "SO", "CEG"]
+  },
+  "params": {
+    "frequency": "W-FRI",
+    "smooth_span": 3,
+    "ratio_window": 26,
+    "momentum_lag": 4,
+    "momentum_window": 26,
+    "tail_length": 5,
+    "history_period": "10y",
+    "forward_weeks": [4, 8]
+  }
+}

@@ -28,6 +28,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import sys
 import tempfile
 import time
@@ -39,7 +40,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TimedOut
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -3447,6 +3448,61 @@ async def shadow_portfolio_handler(update: Update, context: ContextTypes.DEFAULT
     await send_text(context, chat_id, (out or "").strip())
 
 
+ROTATION_SECTOR_RE = re.compile(r"^[A-Z]{2,5}$")
+
+
+async def sector_rotation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/rotacion [SECTOR]: RRG semanal de los SPDR vs SPY con lectura descriptiva; solo lectura."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    raw = " ".join(getattr(context, "args", None) or []).strip().upper()
+    if raw and not ROTATION_SECTOR_RE.match(raw):
+        await send_text(context, chat_id, "Usá <code>/rotacion</code> o <code>/rotacion XLK</code>.")
+        return
+    await answer_loading(update, "🔄 Calculando rotación sectorial...")
+    out_dir = Path(tempfile.mkdtemp(prefix="rotacion_"))
+    args = ["scripts/run_sector_rotation.py", "--quiet", "--out", str(out_dir)]
+    if raw:
+        args += ["--sector", raw]
+    try:
+        rc, out, err, elapsed = await run_cmd([sys.executable, *args], timeout=180)
+        png = Path((out or "").strip().splitlines()[-1]) if rc == 0 and (out or "").strip() else None
+        if rc != 0 or png is None or not png.exists():
+            await send_text(
+                context,
+                chat_id,
+                (
+                    "⚠️ <b>No pude calcular la rotación sectorial</b>\n"
+                    f"Tiempo: <b>{elapsed:.1f}s</b>\n"
+                    f"<code>{html_text(err[-2200:] or out[-2200:] or 'Sin detalle')}</code>"
+                ),
+            )
+            return
+        caption_path = png.with_name(png.stem + "_caption.txt")
+        detail_path = png.with_name(png.stem + "_detalle.txt")
+        caption = caption_path.read_text(encoding="utf-8") if caption_path.exists() else ""
+        detail = detail_path.read_text(encoding="utf-8") if detail_path.exists() else ""
+        try:
+            with png.open("rb") as photo:
+                await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo,
+                    caption=caption[:1024] or None,
+                    read_timeout=60,
+                    write_timeout=60,
+                    connect_timeout=20,
+                    pool_timeout=20,
+                )
+        except TimedOut:
+            # Telegram suele recibir la foto aunque la respuesta llegue tarde: no reintentar (duplicaría).
+            logger.warning("[ROTACION] send_photo sin respuesta a tiempo; sigo con el texto")
+        if detail:
+            await send_text(context, chat_id, detail, parse_mode=None)
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
 async def regression_optimizer_handler(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -3891,6 +3947,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("viability",        viability_handler))
     app.add_handler(CommandHandler("auditoria",        unified_audit_handler))
     app.add_handler(CommandHandler("cartera_sombra",   shadow_portfolio_handler))
+    app.add_handler(CommandHandler("rotacion",         sector_rotation_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))
     app.add_handler(CommandHandler("analytics",        analytics_v2_handler))
