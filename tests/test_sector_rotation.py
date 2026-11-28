@@ -119,7 +119,7 @@ def test_run_rotation_offline():
 def test_short_history_raises():
     d = _daily(n_days=200)
     cfg = RotationConfig("SPY", {"XLK": "Tecnología"}, {}, PARAMS)
-    with pytest.raises(RuntimeError, match="Historia insuficiente"):
+    with pytest.raises(ValueError, match="Historia insuficiente"):
         run_rotation(cfg, fetch=lambda t, p: d[[c for c in t if c in d]], today=date(2024, 1, 1))
 
 
@@ -138,3 +138,82 @@ def test_missing_benchmark_raises():
     cfg = RotationConfig("SPY", {"XLK": "Tecnología"}, {}, PARAMS)
     with pytest.raises(RuntimeError, match="benchmark"):
         run_rotation(cfg, fetch=lambda t, p: d[[c for c in t if c in d]], today=date(2026, 1, 1))
+
+
+def _cfg(sectors=("XLK", "XLE", "XLF", "XLV")):
+    return RotationConfig("SPY", {s: s for s in sectors}, {}, PARAMS)
+
+
+def _fetch_from(df):
+    return lambda t, p: df[[c for c in t if c in df]]
+
+
+def test_default_reports_measurement_window():
+    d = _daily(seed=6)
+    rep = run_rotation(_cfg(), fetch=_fetch_from(d), with_stats=False, today=d.index[-1].date())
+    assert "Medición: fuerza relativa sobre 26 sem" in rep.caption
+    assert "momentum: cambio a 4 sem" in rep.caption
+    assert rep.window.weekly and rep.window.periods == 26
+    assert rep.window.end == d.index[-1].date()
+
+
+def test_hasta_equals_running_on_truncated_data():
+    """hasta=X no usa nada posterior a X: igual que correr con los datos cortados a mano."""
+    d = _daily(seed=7)
+    cut = d.index[-60].date()
+    a = run_rotation(_cfg(), fetch=_fetch_from(d), with_stats=False, hasta=cut, today=d.index[-1].date())
+    b = run_rotation(
+        _cfg(), fetch=_fetch_from(d.loc[: pd.Timestamp(cut)]), with_stats=False, today=cut, hasta=cut
+    )
+    assert a.as_of == cut
+    assert [(p.ticker, round(p.x, 9), round(p.y, 9)) for p in a.points] == [
+        (p.ticker, round(p.x, 9), round(p.y, 9)) for p in b.points
+    ]
+
+
+def test_desde_short_range_is_daily_and_sized_to_range():
+    d = _daily(seed=8)
+    end = d.index[-1].date()
+    desde = d.index[-40].date()
+    rep = run_rotation(_cfg(), fetch=_fetch_from(d), with_stats=False, desde=desde, today=end)
+    assert not rep.window.weekly
+    assert rep.window.periods == 40
+    assert rep.window.start == desde
+    assert "40 ruedas" in rep.caption
+
+
+def test_desde_long_range_is_weekly():
+    d = _daily(seed=9)
+    end = d.index[-1].date()
+    desde = d.index[-300].date()
+    rep = run_rotation(_cfg(), fetch=_fetch_from(d), with_stats=False, desde=desde, today=end)
+    assert rep.window.weekly
+    assert 55 <= rep.window.periods <= 62
+
+
+@pytest.mark.parametrize(
+    "kwargs,msg",
+    [
+        ({"desde_offset": 5}, "al menos"),
+        ({"hasta_future": True}, "posterior a hoy"),
+    ],
+)
+def test_range_errors_are_value_errors(kwargs, msg):
+    d = _daily(seed=10)
+    end = d.index[-1].date()
+    call = {"today": end, "with_stats": False}
+    if "desde_offset" in kwargs:
+        call["desde"] = d.index[-kwargs["desde_offset"]].date()
+    if kwargs.get("hasta_future"):
+        call["hasta"] = date(end.year + 1, 1, 1)
+    with pytest.raises(ValueError, match=msg):
+        run_rotation(_cfg(), fetch=_fetch_from(d), **call)
+
+
+def test_parse_date_formats():
+    from src.analysis.sector_rotation import parse_date
+
+    assert parse_date("01/09/2026") == date(2026, 9, 1)
+    assert parse_date("2026-09-01") == date(2026, 9, 1)
+    with pytest.raises(ValueError, match="DD/MM/AAAA"):
+        parse_date("31/02/2026")

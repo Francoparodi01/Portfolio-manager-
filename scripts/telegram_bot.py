@@ -3499,24 +3499,47 @@ async def shadow_portfolio_handler(update: Update, context: ContextTypes.DEFAULT
 
 
 ROTATION_SECTOR_RE = re.compile(r"^[A-Z]{2,5}$")
+ROTATION_DATE_RE = re.compile(r"^(desde|hasta)=(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})$", re.IGNORECASE)
+ROTATION_USAGE = (
+    "Usá:\n"
+    "<code>/rotacion</code> (semanal, últimas 26 semanas)\n"
+    "<code>/rotacion XLK</code> (con las líderes del sector)\n"
+    "<code>/rotacion hasta=15/10/2026</code> (el cuadro a esa fecha)\n"
+    "<code>/rotacion desde=01/09/2026</code> (fuerza relativa medida desde esa fecha)\n"
+    "<code>/rotacion desde=01/09/2026 hasta=31/10/2026 XLK</code>"
+)
 
 
 async def sector_rotation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """/rotacion [SECTOR]: RRG semanal de los SPDR vs SPY con lectura descriptiva; solo lectura."""
+    """/rotacion [SECTOR] [desde=DD/MM/AAAA] [hasta=DD/MM/AAAA]: RRG de los SPDR vs SPY; solo lectura."""
     if not await ensure_allowed_chat(update, context):
         return
     chat_id = update.effective_chat.id
-    raw = " ".join(getattr(context, "args", None) or []).strip().upper()
-    if raw and not ROTATION_SECTOR_RE.match(raw):
-        await send_text(context, chat_id, "Usá <code>/rotacion</code> o <code>/rotacion XLK</code>.")
-        return
+    sector = None
+    dates: dict[str, str] = {}
+    for token in getattr(context, "args", None) or []:
+        token = token.strip()
+        match = ROTATION_DATE_RE.match(token)
+        if match:
+            dates[match.group(1).lower()] = match.group(2)
+        elif ROTATION_SECTOR_RE.match(token.upper()) and sector is None:
+            sector = token.upper()
+        else:
+            await send_text(context, chat_id, ROTATION_USAGE)
+            return
     await answer_loading(update, "🔄 Calculando rotación sectorial...")
     out_dir = Path(tempfile.mkdtemp(prefix="rotacion_"))
     args = ["scripts/run_sector_rotation.py", "--quiet", "--out", str(out_dir)]
-    if raw:
-        args += ["--sector", raw]
+    if sector:
+        args += ["--sector", sector]
+    for key in ("desde", "hasta"):
+        if key in dates:
+            args += [f"--{key}", dates[key]]
     try:
         rc, out, err, elapsed = await run_cmd([sys.executable, *args], timeout=180)
+        if rc == 2:  # error de uso (rango o fecha inválidos): mensaje corto
+            await send_text(context, chat_id, f"⚠️ {html_text((err or '').strip()[-500:])}\n\n{ROTATION_USAGE}")
+            return
         png = Path((out or "").strip().splitlines()[-1]) if rc == 0 and (out or "").strip() else None
         if rc != 0 or png is None or not png.exists():
             await send_text(

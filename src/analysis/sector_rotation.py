@@ -19,8 +19,8 @@ from __future__ import annotations
 import io
 import json
 import math
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
@@ -276,6 +276,8 @@ def build_reading(
     frequency_label: str = "semanal",
     period_label: str = "sem",
     momentum_lag: int = 4,
+    window_line: str | None = None,
+    history_label: str | None = None,
 ) -> "Reading":
     by_q: dict[str, list[RRGPoint]] = {q: [] for q in QUADRANT_ORDER}
     for p in points:
@@ -283,7 +285,10 @@ def build_reading(
     for q in by_q:
         by_q[q].sort(key=lambda p: -p.x)
 
-    lines = [f"Rotación sectorial vs {benchmark} · {frequency_label} · al {as_of:%d/%m/%Y}", ""]
+    lines = [f"Rotación sectorial vs {benchmark} · {frequency_label} · al {as_of:%d/%m/%Y}"]
+    if window_line:
+        lines.append(window_line)
+    lines.append("")
     icons = {LEADING: "🟢", WEAKENING: "🟡", LAGGING: "🔴", IMPROVING: "🔵"}
     for q in QUADRANT_ORDER:
         tick = ", ".join(p.ticker for p in by_q[q]) or "—"
@@ -354,7 +359,7 @@ def build_reading(
                 )
 
     if stats:
-        lines += ["", "Histórico del método (descriptivo)"]
+        lines += ["", f"Histórico del método ({history_label}, descriptivo)" if history_label else "Histórico del método (descriptivo)"]
         horizons = sorted({s.horizon for s in stats})
         for h in horizons:
             imp = next((s for s in stats if s.quadrant == IMPROVING and s.horizon == h), None)
@@ -409,7 +414,13 @@ def _spread_labels(xs: list[float], ys: list[float], span_x: float, span_y: floa
     return [(p[0], p[1]) for p in pos]
 
 
-def render_chart(points: list[RRGPoint], as_of: date, benchmark: str, title: str | None = None) -> bytes:
+def render_chart(
+    points: list[RRGPoint],
+    as_of: date,
+    benchmark: str,
+    title: str | None = None,
+    subtitle: str | None = None,
+) -> bytes:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -481,7 +492,10 @@ def render_chart(points: list[RRGPoint], as_of: date, benchmark: str, title: str
         fontsize=11,
         family="monospace",
         loc="left",
+        pad=18 if subtitle else 6,
     )
+    if subtitle:
+        ax.text(0, 1.012, subtitle, transform=ax.transAxes, color="#8b97a8", fontsize=8.5, family="monospace", va="bottom")
     fig.text(0.01, 0.01, f"◄ más débil que {benchmark}", color="#6b778a", fontsize=8, family="monospace")
     fig.text(0.99, 0.01, f"más fuerte que {benchmark} ►", color="#6b778a", fontsize=8, family="monospace", ha="right")
     fig.text(
@@ -500,6 +514,87 @@ def render_chart(points: list[RRGPoint], as_of: date, benchmark: str, title: str
     return buf.getvalue()
 
 
+# --------------------------------------------------------------------------- ventana de medición
+
+DATE_FORMATS = ("%d/%m/%Y", "%Y-%m-%d")
+MIN_RANGE_DAYS = 14
+DAILY_MAX_RANGE_DAYS = 183  # hasta ~6 meses se mide en ruedas; más largo, en semanas
+MIN_WINDOW_PERIODS = 8
+
+
+def parse_date(value: str) -> date:
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(value.strip(), fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"Fecha inválida: {value}. Usá DD/MM/AAAA.")
+
+
+@dataclass(frozen=True)
+class MeasurementWindow:
+    start: date  # primera rueda de la ventana de fuerza relativa
+    end: date  # última rueda usada
+    periods: int
+    momentum_lag: int
+    tail: int
+    weekly: bool
+
+    @property
+    def unit(self) -> str:
+        return "sem" if self.weekly else "ruedas"
+
+    def line(self) -> str:
+        return (
+            f"Medición: fuerza relativa sobre {self.periods} {self.unit} "
+            f"({self.start:%d/%m/%Y} → {self.end:%d/%m/%Y}) · momentum: cambio a {self.momentum_lag} {self.unit} · "
+            f"cola: últimas {self.tail} {self.unit}"
+        )
+
+    def short(self) -> str:
+        return (
+            f"{self.periods} {self.unit} ({self.start:%d/%m/%Y} → {self.end:%d/%m/%Y}) · "
+            f"momentum a {self.momentum_lag} {self.unit}"
+        )
+
+
+def _window_start(daily: pd.DataFrame, closes: pd.DataFrame, periods: int, weekly: bool) -> date:
+    if not weekly:
+        return pd.Timestamp(closes.index[-periods]).date()
+    if len(closes) > periods:
+        prev_label = closes.index[-periods - 1]
+        later = daily.index[daily.index > prev_label]
+        if len(later):
+            return pd.Timestamp(later[0]).date()
+    return pd.Timestamp(daily.index[0]).date()
+
+
+def params_for_range(base: RRGParams, closes_daily: pd.DataFrame, desde: date) -> tuple[RRGParams, pd.DataFrame]:
+    """Ventana desde `desde` hasta la última rueda disponible: diaria hasta ~6 meses, semanal si es más larga."""
+    end = pd.Timestamp(closes_daily.index.max()).date()
+    if desde >= end:
+        raise ValueError(f"'desde' ({desde:%d/%m/%Y}) tiene que ser anterior al último cierre ({end:%d/%m/%Y}).")
+    span = (end - desde).days
+    if span < MIN_RANGE_DAYS:
+        raise ValueError(f"El rango tiene que ser de al menos {MIN_RANGE_DAYS} días (pediste {span}).")
+    weekly = span > DAILY_MAX_RANGE_DAYS
+    freq = "W-FRI" if weekly else "B"
+    closes = resample_closes(closes_daily, freq)
+    n = int((closes.index >= pd.Timestamp(desde)).sum())
+    if n < MIN_WINDOW_PERIODS:
+        raise ValueError(f"El rango tiene pocas ruedas ({n}); mínimo {MIN_WINDOW_PERIODS}.")
+    lag = max(2, round(n / 6.5))
+    params = replace(
+        base,
+        frequency=freq,
+        ratio_window=n,
+        momentum_window=n,
+        momentum_lag=lag,
+        forward_weeks=(4, 8) if weekly else (20, 40),
+    )
+    return params, closes
+
+
 # --------------------------------------------------------------------------- orquestación
 
 
@@ -512,9 +607,16 @@ class RotationReport:
     points: list[RRGPoint]
     stats: list[ForwardStat]
     stale_days: int
+    window: Optional[MeasurementWindow] = None
 
 
 FetchFn = Callable[[Iterable[str], str], pd.DataFrame]
+
+
+def _truncate(daily: pd.DataFrame, hasta: date | None) -> pd.DataFrame:
+    if hasta is None:
+        return daily
+    return daily.loc[daily.index <= pd.Timestamp(hasta)]
 
 
 def run_rotation(
@@ -524,21 +626,42 @@ def run_rotation(
     with_stats: bool = True,
     focus_sector: str | None = None,
     today: date | None = None,
+    desde: date | None = None,
+    hasta: date | None = None,
 ) -> RotationReport:
+    """Sin fechas: comportamiento por defecto (semanal, 26 sem, momentum 4 sem).
+
+    hasta: arma el cuadro como estaba al cierre de esa fecha (solo usa datos <= hasta).
+    desde: la fuerza relativa se mide sobre el rango desde..hasta (diario hasta ~6 meses, semanal si es más largo).
+    """
     cfg = config or load_config()
-    prm = cfg.params
+    today = today or date.today()
+    if hasta is not None and hasta > today:
+        raise ValueError(f"'hasta' ({hasta:%d/%m/%Y}) no puede ser posterior a hoy.")
+    custom = desde is not None or hasta is not None
+    period = "max" if custom else cfg.params.history_period
+
+    tickers = [cfg.benchmark, *cfg.sectors]
+    daily = _truncate(fetch(tickers, period).dropna(axis=1, how="all"), hasta)
+    if cfg.benchmark not in daily.columns or daily[cfg.benchmark].dropna().empty:
+        raise RuntimeError(f"Sin precios para el benchmark {cfg.benchmark}")
+    daily = daily.dropna(how="all")
+    missing = [t for t in cfg.sectors if t not in daily.columns or daily[t].dropna().empty]
+
+    if desde is not None:
+        prm, closes = params_for_range(cfg.params, daily, desde)
+    else:
+        prm = cfg.params
+        closes = resample_closes(daily, prm.frequency)
     weekly = prm.frequency.upper() not in ("D", "1D", "B")
     period_label = "sem" if weekly else "ruedas"
 
-    leader_sectors: list[str] = []
-    tickers = [cfg.benchmark, *cfg.sectors]
-    daily = fetch(tickers, prm.history_period).dropna(axis=1, how="all")
-    if cfg.benchmark not in daily.columns:
-        raise RuntimeError(f"Sin precios para el benchmark {cfg.benchmark}")
-    missing = [t for t in cfg.sectors if t not in daily.columns]
-    closes = resample_closes(daily, prm.frequency)
-    if len(closes) < prm.min_periods + prm.tail_length:
-        raise RuntimeError(f"Historia insuficiente: {len(closes)} períodos, mínimo {prm.min_periods + prm.tail_length}")
+    needed = prm.min_periods + prm.tail_length
+    if len(closes) < needed:
+        raise ValueError(
+            f"Historia insuficiente para esa ventana: hay {len(closes)} {period_label} y hacen falta {needed}. "
+            "Probá un rango más corto o más reciente."
+        )
     ratio, momentum = compute_rrg(closes, cfg.benchmark, prm)
     points = snapshot(
         ratio, momentum, cfg.sectors, prm.tail_length, relative_change(closes, cfg.benchmark, prm.momentum_lag)
@@ -546,12 +669,22 @@ def run_rotation(
     if not points:
         raise RuntimeError("Sin puntos RRG válidos")
 
-    last_trade = pd.Timestamp(daily.dropna(how="all").index.max()).date()
-    stale_days = ((today or date.today()) - last_trade).days
+    last_trade = pd.Timestamp(daily.index.max()).date()
+    stale_days = ((hasta or today) - last_trade).days
+    window = MeasurementWindow(
+        start=_window_start(daily, closes, prm.ratio_window, weekly),
+        end=last_trade,
+        periods=prm.ratio_window,
+        momentum_lag=prm.momentum_lag,
+        tail=prm.tail_length,
+        weekly=weekly,
+    )
 
     stats = (
         forward_excess_by_quadrant(closes, cfg.benchmark, ratio, momentum, prm.forward_weeks) if with_stats else []
     )
+    first_valid = ratio.dropna(how="all").index
+    history_label = f"{first_valid[0]:%Y}–{last_trade:%Y}" if len(first_valid) else None
 
     leaders_pts: dict[str, list[RRGPoint]] = {}
     if with_leaders:
@@ -563,10 +696,12 @@ def run_rotation(
             names = cfg.leaders.get(sector, [])
             if not names:
                 continue
-            ldaily = fetch([cfg.benchmark, *names], "3y").dropna(axis=1, how="all")
+            ldaily = _truncate(fetch([cfg.benchmark, *names], "max" if custom else "3y").dropna(axis=1, how="all"), hasta)
             if cfg.benchmark not in ldaily.columns:
                 continue
-            lcloses = resample_closes(ldaily, prm.frequency)
+            lcloses = resample_closes(ldaily.dropna(how="all"), prm.frequency)
+            if len(lcloses) < needed:
+                continue
             lratio, lmom = compute_rrg(lcloses, cfg.benchmark, prm)
             leaders_pts[sector] = snapshot(
                 lratio, lmom, {}, prm.tail_length, relative_change(lcloses, cfg.benchmark, prm.momentum_lag)
@@ -581,11 +716,17 @@ def run_rotation(
         frequency_label="semanal" if weekly else "diario",
         period_label=period_label,
         momentum_lag=prm.momentum_lag,
+        window_line=window.line(),
+        history_label=history_label,
     )
     caption = reading.summary
     if missing:
         caption += f"\nSin datos: {', '.join(missing)}"
     if stale_days > 4:
-        caption = f"⚠️ Datos con {stale_days} días de antigüedad (último cierre {last_trade:%d/%m}).\n\n" + caption
-    png = render_chart(points, last_trade, cfg.benchmark)
-    return RotationReport(last_trade, caption, reading.detail, png, points, stats, stale_days)
+        ref = "la fecha pedida" if hasta else "hoy"
+        caption = (
+            f"⚠️ El último cierre disponible ({last_trade:%d/%m/%Y}) está {stale_days} días antes de {ref}.\n\n"
+            + caption
+        )
+    png = render_chart(points, last_trade, cfg.benchmark, subtitle=window.short())
+    return RotationReport(last_trade, caption, reading.detail, png, points, stats, stale_days, window)
