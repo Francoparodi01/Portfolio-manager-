@@ -56,6 +56,7 @@ RUN test -f /app/AGENTS.md \
 
 # ── directorios de runtime ─────────────────────
 RUN mkdir -p /app/screenshots /app/logs /app/secrets /app/.cache/huggingface /app/outputs/backtests \
+    /app/output/fund-shadow \
     && mkdir -p /tmp/cocos_mfa \
     && chmod 777 /tmp/cocos_mfa \
     && chown -R scraper:scraper /app \

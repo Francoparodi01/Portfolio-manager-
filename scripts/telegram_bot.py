@@ -3256,6 +3256,56 @@ async def action_agent_prompt(context: ContextTypes.DEFAULT_TYPE, chat_id: int) 
     await send_text(context, chat_id, PROMPT)
 
 
+FUND_SHADOW_OFF = "Fondo sombra apagado (FUND_SHADOW_ENABLED=false)."
+
+
+async def fund_shadow_x_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/x <link de x.com> [texto]: carga un post a la bandeja del fondo sombra (cartera ficticia)."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = int(update.effective_chat.id)
+    raw = ((update.effective_message.text or "").partition(" ")[2]).strip() if update.effective_message else ""
+    if not raw:
+        await send_text(context, chat_id,
+                        "Uso: /x <link de x.com> [texto pegado si el post no se puede leer]\n"
+                        "Cartera ficticia: sólo lo corroborado por la SEC o una fuente primaria llega al PM.",
+                        parse_mode=None)
+        return
+    from src.fund_shadow import jobs as fund_shadow_jobs
+
+    try:
+        reply = await asyncio.to_thread(fund_shadow_jobs.x_ingest_text, raw)
+    except Exception as exc:
+        logger.exception("[FUND_SHADOW] /x falló")
+        reply = f"X · error: {type(exc).__name__}: {exc}"
+    await send_text(context, chat_id, reply or FUND_SHADOW_OFF, parse_mode=None)
+
+
+async def fund_shadow_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/fondo: estado del fondo sombra; /fondo resumen: resumen semanal en .md."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = int(update.effective_chat.id)
+    from src.fund_shadow import jobs as fund_shadow_jobs
+
+    args = [a.lower() for a in (context.args or [])]
+    try:
+        if args and args[0] in {"resumen", "semana", "reporte"}:
+            md = await asyncio.to_thread(fund_shadow_jobs.weekly_report_text)
+            if not md:
+                await send_text(context, chat_id, FUND_SHADOW_OFF, parse_mode=None)
+                return
+            await context.bot.send_document(chat_id=chat_id, document=md.encode("utf-8"),
+                                            filename="fondo_sombra_resumen.md",
+                                            caption="Fondo sombra · resumen semanal (cartera ficticia)")
+            return
+        text = await asyncio.to_thread(fund_shadow_jobs.status_job)
+    except Exception as exc:
+        logger.exception("[FUND_SHADOW] /fondo falló")
+        text = f"Fondo sombra · error: {type(exc).__name__}: {exc}"
+    await send_text(context, chat_id, (text or FUND_SHADOW_OFF) + "\n\n/fondo resumen · /x <link>", parse_mode=None)
+
+
 async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not await ensure_allowed_chat(update, context):
         return
@@ -3950,6 +4000,8 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("rotacion",         sector_rotation_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))
+    app.add_handler(CommandHandler("fondo",            fund_shadow_handler))
+    app.add_handler(CommandHandler("x",                fund_shadow_x_handler))
     app.add_handler(CommandHandler("analytics",        analytics_v2_handler))
     app.add_handler(CommandHandler("analytics_v2",     analytics_v2_handler))
     app.add_handler(CommandHandler("viabilidad",       viability_handler))
