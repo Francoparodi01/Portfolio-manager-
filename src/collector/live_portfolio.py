@@ -17,7 +17,7 @@ from src.collector.portfolio_quality import (
     PRICE_STATUS_FRESH,
     enrich_positions_with_market_metadata,
 )
-from src.core.telegram_format import header as tg_header, note as tg_note, section as tg_section
+from src.core.telegram_format import fmt_dt as tg_fmt_dt, header as tg_header, note as tg_note, section as tg_section
 
 
 def _safe_float(value, default: float = 0.0) -> float:
@@ -51,6 +51,17 @@ def _fmt_pct(value, *, signed: bool = True, digits: int = 2) -> str:
 
 def _price_source_label(source: str) -> str:
     return "mercado" if source == "market_prices" else "snapshot"
+
+
+def _snapshot_timestamp_label(value) -> str:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return "NO VERIFICABLE"
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        return "NO VERIFICABLE"
+    return f"{tg_fmt_dt(value)} ART"
 
 
 def _opening_state(day_change, covered: int, positions_count: int) -> str:
@@ -406,13 +417,14 @@ def render_opening_portfolio_report(
     )[:3]
 
     if covered == 0:
-        subtitle = "Snapshot actualizado; precios de la rueda aun no disponibles"
+        subtitle = "Último snapshot disponible; precios de la rueda aun no disponibles"
     elif day_change is None:
         subtitle = "Valuacion parcial; la variacion total aun no es comparable"
     else:
         subtitle = "Marca post-open de la cartera; no confirma operaciones"
     lines = tg_header(title, subtitle=subtitle) + [
         tg_section("Lectura rapida"),
+        f"Snapshot: <b>{_snapshot_timestamp_label(live_portfolio.get('scraped_at'))}</b>",
         f"Estado: <b>{state}</b>",
         (
             f"Movimiento cartera: <b>{_fmt_pct(day_change)}</b> "
