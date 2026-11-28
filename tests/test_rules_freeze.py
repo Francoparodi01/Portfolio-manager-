@@ -38,3 +38,18 @@ def test_freeze_check_ignores_crlf_but_detects_rule_changes(tmp_path):
     assert result["status"] == "FREEZE_BROKEN"
     assert result["changed"] == ["src/analysis/weights.py"]
     assert "REGLAS MODIFICADAS" in freeze_note(result)
+
+
+def test_new_config_no_engine_module_reads_does_not_break_the_freeze(tmp_path):
+    root = _repo(tmp_path)
+    manifest = build_manifest(root)
+    (root / "config" / "sector_rotation.json").write_text(json.dumps({"weeks": 26}))
+    result = check_manifest(manifest, root)
+    assert result["status"] == "FROZEN_OK"
+    assert result["outside_engine"] == ["config/sector_rotation.json"]
+    assert "fuera del motor" in freeze_note(result) and "MODIFICADAS" not in freeze_note(result)
+    # The same new file, once an engine module reads it, is a rule change.
+    (root / "src" / "analysis" / "weights.py").write_text("W = 1\nPATH = 'config/sector_rotation.json'\n")
+    result = check_manifest(manifest, root)
+    assert result["status"] == "FREEZE_BROKEN"
+    assert "config/sector_rotation.json" in result["added"]

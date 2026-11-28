@@ -117,11 +117,23 @@ def load_manifest(path: Path = MANIFEST_PATH) -> Optional[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _referenced_by_engine(config_file: str, root: Path) -> bool:
+    """A config JSON counts as a rule only if some engine module names it."""
+    name = Path(config_file).name
+    for module in decision_rule_files(root):
+        if module.endswith(".py") and name in (root / module).read_text(encoding="utf-8-sig"):
+            return True
+    return False
+
+
 def check_manifest(manifest: dict, root: Path = ROOT) -> dict:
     frozen = manifest.get("files") or {}
     now = current_hashes(root)
     changed = sorted(k for k in frozen.keys() & now.keys() if frozen[k] != now[k])
-    added = sorted(now.keys() - frozen.keys())
+    new_files = sorted(now.keys() - frozen.keys())
+    # A new config JSON that no engine module reads (e.g. a /rotacion policy) is not a rule change.
+    outside = [f for f in new_files if f.startswith("config/") and not _referenced_by_engine(f, root)]
+    added = [f for f in new_files if f not in outside]
     removed = sorted(frozen.keys() - now.keys())
     return {
         "status": "FROZEN_OK" if not (changed or added or removed) else "FREEZE_BROKEN",
@@ -129,11 +141,16 @@ def check_manifest(manifest: dict, root: Path = ROOT) -> dict:
         "changed": changed,
         "added": added,
         "removed": removed,
+        "outside_engine": outside,
     }
 
 
 def freeze_note(check: dict) -> str:
     if check["status"] == "FROZEN_OK":
+        outside = check.get("outside_engine") or []
+        if outside:
+            return ("reglas intactas desde el congelamiento (config nuevo fuera del motor: "
+                    + ", ".join(outside[:3]) + ("..." if len(outside) > 3 else "") + ")")
         return "reglas intactas desde el congelamiento"
     touched = check["changed"] + check["added"] + check["removed"]
     return (
