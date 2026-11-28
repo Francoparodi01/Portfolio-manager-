@@ -204,6 +204,8 @@ ISSUER_EVENT_INGESTION_STARTUP_DELAY_SECONDS = int(
 ISSUER_EVENT_INGESTION_SOURCES = os.getenv(
     "ISSUER_EVENT_INGESTION_SOURCES", "yahoo,sec,cnv,fmp,finnhub"
 )
+# Fondo sombra USD (cartera ficticia): no toca Cocos, planner, órdenes, scoring ni decision_log.
+FUND_SHADOW_ENABLED = os.getenv("FUND_SHADOW_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 WARNING_PCT = -0.04
 CRITICAL_PCT = -0.06
@@ -3677,6 +3679,68 @@ async def run_persistent_eod_refresh(run_type: str = "17:02_FULL") -> dict:
         return {"success": False, "run_type": run_type, "error": str(exc)}
 
 
+async def run_fund_shadow_job(kind: str) -> None:
+    """Fondo sombra USD (ficticio). Corre el job en un hilo y, si está habilitado, avisa por Telegram."""
+    from src.fund_shadow import jobs as fund_shadow_jobs
+
+    if not fund_shadow_jobs.enabled():
+        return
+    fn = {
+        "daily": fund_shadow_jobs.daily_job_full,
+        "vigia": fund_shadow_jobs.vigia_job,
+        "pm": fund_shadow_jobs.pm_job,
+        "gems": fund_shadow_jobs.gems_job,
+        "x": fund_shadow_jobs.x_job,
+    }[kind]
+    try:
+        result = await asyncio.wait_for(asyncio.to_thread(fn), timeout=1800)
+    except asyncio.TimeoutError:
+        logger.warning("fund_shadow %s timeout", kind)
+        return
+    except Exception as exc:
+        logger.warning("fund_shadow %s fallo no critico: %s", kind, exc, exc_info=True)
+        return
+    text, report = (result.get("text"), result.get("report")) if isinstance(result, dict) else (result, None)
+    logger.info("fund_shadow %s OK: %s", kind, (text or "")[:500])
+    if not text or not fund_shadow_jobs.telegram_enabled():
+        return
+    cfg = get_config()
+    notifier = TelegramNotifier(cfg.scraper.telegram_bot_token, cfg.scraper.telegram_chat_id)
+    for i in range(0, len(text), 3800):
+        notifier._send(text[i:i + 3800], parse_mode=None)
+    if report:
+        notifier._send_document(report.name, report.read_text(encoding="utf-8"),
+                                caption="Fondo sombra · resumen semanal (cartera ficticia)")
+
+
+def _register_fund_shadow_jobs(scheduler) -> None:
+    from src.fund_shadow.config import load_config
+
+    try:
+        vigia_times = load_config(os.getenv("FUND_SHADOW_CONFIG", "config/fund_shadow.json")).vigia_times_art
+    except Exception as exc:
+        logger.warning("fund_shadow: config inválida, jobs no registrados: %s", exc)
+        return
+    common = dict(misfire_grace_time=900, max_instances=1, coalesce=True, replace_existing=True)
+    scheduler.add_job(run_fund_shadow_job, _business_day_cron(hour=18, minute=45), id="fund_shadow_x",
+                      name="Fondo sombra: bandeja X 18:45 ART", kwargs={"kind": "x"}, **common)
+    scheduler.add_job(run_fund_shadow_job, _business_day_cron(hour=19, minute=0), id="fund_shadow_daily",
+                      name="Fondo sombra: rueda diaria 19:00 ART", kwargs={"kind": "daily"}, **common)
+    scheduler.add_job(run_fund_shadow_job, CronTrigger(day_of_week="mon", hour=19, minute=15, timezone=TIMEZONE),
+                      id="fund_shadow_pm", name="Fondo sombra: PM semanal lunes 19:15 ART", kwargs={"kind": "pm"},
+                      **common)
+    scheduler.add_job(run_fund_shadow_job, CronTrigger(day_of_week="sun", hour=20, minute=0, timezone=TIMEZONE),
+                      id="fund_shadow_gems", name="Fondo sombra: Gemas domingo 20:00 ART", kwargs={"kind": "gems"},
+                      **common)
+    for hhmm in vigia_times:
+        hh, mm = (int(x) for x in hhmm.split(":"))
+        scheduler.add_job(run_fund_shadow_job, _business_day_cron(hour=hh, minute=mm),
+                          id=f"fund_shadow_vigia_{hh:02d}{mm:02d}", name=f"Fondo sombra: Vigía {hhmm} ART",
+                          kwargs={"kind": "vigia"}, **common)
+    logger.info("fund_shadow enabled: x 18:45, daily 19:00, pm lun 19:15, gems dom 20:00, vigia %s",
+                ",".join(vigia_times))
+
+
 async def _scheduler_main() -> None:
     if not HAS_APSCHEDULER:
         raise ImportError("apscheduler no instalado: pip install apscheduler>=3.10")
@@ -3877,6 +3941,9 @@ async def _scheduler_main() -> None:
             max_instances=1,
             replace_existing=True,
         )
+
+    if FUND_SHADOW_ENABLED:
+        _register_fund_shadow_jobs(scheduler)
 
     if SCHEDULER_WATCHDOG_ENABLED:
         watchdog = _build_watchdog()

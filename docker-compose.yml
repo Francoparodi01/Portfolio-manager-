@@ -32,6 +32,7 @@ services:
       - ./screenshots:/app/screenshots
       - secrets_data:/app/secrets
       - hf_cache:/app/.cache/huggingface
+      - fund_shadow_data:/app/output/fund-shadow
     command: ["python", "-m", "src.scheduler.runner"]
     environment:
       TZ: America/Argentina/Buenos_Aires
@@ -52,6 +53,7 @@ services:
       - secrets_data:/app/secrets
       - hf_cache:/app/.cache/huggingface
       - ./outputs/backtests:/app/outputs/backtests
+      - fund_shadow_data:/app/output/fund-shadow
     command: ["python", "scripts/telegram_bot.py"]
     environment:
       TZ: America/Argentina/Buenos_Aires
@@ -124,3 +126,5 @@ volumes:
   postgres_data:
   secrets_data:
   hf_cache:
+  # Fondo sombra (SQLite compartido por scheduler y bot). Volumen nombrado: SQLite no debe vivir en OneDrive.
+  fund_shadow_data:

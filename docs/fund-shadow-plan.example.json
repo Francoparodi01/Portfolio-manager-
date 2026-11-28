@@ -1,0 +1,45 @@
+{
+  "schema_version": "fund-shadow-plan-v1",
+  "plan_id": "2026-W49-AGENTS_100-pm",
+  "account_id": "AGENTS_100",
+  "created_at": "2026-11-30T19:10:00-03:00",
+  "source_agent": "pm_stub",
+  "summary": "Plan semanal de ejemplo: dos entradas con stop y objetivos, una suba de stop y una candidata en vigilancia.",
+  "actions": [
+    {
+      "type": "BUY",
+      "symbol": "NVDA",
+      "order_type": "LIMIT",
+      "limit_price": "172.50",
+      "time_in_force": "GTC",
+      "stop_price": "158.00",
+      "targets": [
+        {"price": "195.00", "sell_pct": "50"},
+        {"price": "215.00", "sell_pct": "100"}
+      ],
+      "reason": "Gemas: ficha NVDA. Entrada en soporte, stop debajo del mínimo de la base."
+    },
+    {
+      "type": "BUY",
+      "symbol": "CEG",
+      "amount_usd": "15",
+      "stop_price": "270.00",
+      "reason": "Energía para data centers; sin targets todavía, salida por stop."
+    },
+    {
+      "type": "RAISE_STOP",
+      "symbol": "VRT",
+      "stop_price": "120.00",
+      "reason": "Trailing: nuevo mínimo más alto."
+    },
+    {
+      "type": "SELL",
+      "symbol": "AMD",
+      "sell_all": true,
+      "reason": "Cambió la tesis (Vigía: noticia verificada)."
+    }
+  ],
+  "watchlist": [
+    {"symbol": "AVGO", "zone_low": "300", "zone_high": "315", "reason": "Gemas: zona de compra de la ficha."}
+  ]
+}

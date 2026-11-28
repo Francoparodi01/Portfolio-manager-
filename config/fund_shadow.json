@@ -1,0 +1,183 @@
+{
+  "db_path": "output/fund-shadow/fund_shadow.sqlite3",
+  "start_date": "2026-11-30",
+  "core_symbol": "SPY",
+  "benchmark_account": "BENCH_SPY",
+  "deposit_usd": "100",
+  "risk_per_position_pct": "1.0",
+  "max_positions": null,
+  "min_order_usd": "1",
+  "fee_usd": "0",
+  "slippage_pct": "0.15",
+  "dividend_withholding_pct": "30",
+  "stop_near_pct": "3",
+  "gtc_max_sessions": 20,
+  "plan_max_backdate_minutes": 60,
+  "history_lookback_days": 180,
+  "vigia_times_art": [
+    "12:00",
+    "16:30"
+  ],
+  "weekly_report_weekday": 4,
+  "allowed_exceptions": [],
+  "accounts": [
+    {
+      "account_id": "BENCH_SPY",
+      "core_pct": "100",
+      "description": "Referencia: todo el aporte a SPY, sin stops"
+    },
+    {
+      "account_id": "RULES_100",
+      "core_pct": "0",
+      "description": "Control: PM determinista de reglas"
+    },
+    {
+      "account_id": "AGENTS_100",
+      "core_pct": "0",
+      "description": "PM LLM maneja todo el aporte"
+    },
+    {
+      "account_id": "CORE_SAT",
+      "core_pct": "70",
+      "description": "Núcleo SPY 70% + satélite PM LLM 30%"
+    }
+  ],
+  "pm": {
+    "universe": [
+      "NVDA",
+      "AMD",
+      "AVGO",
+      "TSM",
+      "MU",
+      "ASML",
+      "AMAT",
+      "LRCX",
+      "ANET",
+      "VRT",
+      "ETN",
+      "GEV",
+      "CEG",
+      "VST",
+      "NRG",
+      "CCJ",
+      "MSFT",
+      "GOOGL",
+      "AMZN",
+      "META",
+      "ORCL",
+      "DELL"
+    ],
+    "assignments": {
+      "RULES_100": "rules",
+      "AGENTS_100": "llm",
+      "CORE_SAT": "llm"
+    },
+    "max_new_positions_per_week": 2,
+    "stop_atr_mult": "2",
+    "trailing_atr_mult": "2.5",
+    "targets_r": [
+      {
+        "r": "2",
+        "sell_pct": "50"
+      },
+      {
+        "r": "4",
+        "sell_pct": "100"
+      }
+    ],
+    "min_bars": 60,
+    "llm": {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "max_tokens": 16384,
+      "timeout_s": 240,
+      "reasoning": {
+        "effort": "low"
+      },
+      "allow_paid": false,
+      "max_attempts": 2
+    }
+  },
+  "gems": {
+    "universe": [
+      "NVDA",
+      "AMD",
+      "AVGO",
+      "MU",
+      "MRVL",
+      "QCOM",
+      "INTC",
+      "TXN",
+      "ADI",
+      "NXPI",
+      "ON",
+      "MCHP",
+      "LRCX",
+      "AMAT",
+      "KLAC",
+      "ASML",
+      "TSM",
+      "SMCI",
+      "CRDO",
+      "ANET",
+      "VRT",
+      "ETN",
+      "DELL",
+      "HPE",
+      "CSCO",
+      "CIEN",
+      "COHR",
+      "LITE",
+      "EQIX",
+      "DLR",
+      "CEG",
+      "VST",
+      "NRG",
+      "TLN",
+      "GEV",
+      "NEE",
+      "SO",
+      "DUK",
+      "CCJ",
+      "BWXT",
+      "OKLO",
+      "FSLR",
+      "ENPH",
+      "XOM",
+      "CVX",
+      "OXY",
+      "EOG",
+      "SLB",
+      "LNG",
+      "MSFT",
+      "GOOGL",
+      "AMZN",
+      "META",
+      "ORCL",
+      "CRM",
+      "NOW",
+      "PLTR",
+      "SNOW",
+      "ADBE"
+    ],
+    "sec_user_agent_env": "SEC_USER_AGENT",
+    "cache_dir": "output/fund-shadow/sec-cache",
+    "cache_max_age_days": 7,
+    "min_revenue_growth": "0.10",
+    "min_drawdown": "-0.20",
+    "max_net_debt_to_fcf": "4",
+    "stale_after_days": 150,
+    "top_n": 8,
+    "feed_pm": true,
+    "llm_writer": false
+  },
+  "x": {
+    "inbox_dir": "output/fund-shadow/x-inbox",
+    "max_llm_calls_per_day": 15,
+    "news_window_days": 14,
+    "sec_window_before_days": 3,
+    "sec_window_after_days": 5,
+    "resolve_links": true
+  }
+}
