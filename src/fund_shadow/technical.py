@@ -34,6 +34,11 @@ def load_debates(globs: list[str], root: Path | None = None) -> list[dict]:
                 continue
             for d in data.get("debates", []):
                 key = d.get("debate")
+                # evaluaciones viejas no traen 'ticker': sale del nombre del debate (AMD-2026-05-01-...)
+                if key and not d.get("ticker"):
+                    d = {**d, "ticker": key.split("-")[0]}
+                if not d.get("ticker") or not d.get("cutoff"):
+                    continue
                 if key and (key not in best or (d.get("data_through") or "") > (best[key].get("data_through") or "")):
                     best[key] = d
     return sorted(best.values(), key=lambda d: (d.get("ticker", ""), d.get("cutoff", "")))

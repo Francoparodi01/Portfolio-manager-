@@ -90,11 +90,11 @@ Run "PM LLM (OpenRouter gratis)" (@("python", "scripts/run_fund_shadow.py") + $d
 if ($XUrl) { Run "X (oEmbed)" (@("python", "scripts/run_fund_shadow.py") + $db + @("x", "add", $XUrl)) }
 if ($TechDir -and (Test-Path $TechDir)) {
     Run "cruce con el technical desk" (@("python", "scripts/run_fund_shadow.py") + $db + @("technical"))
-} else { Log "`n(technical desk: no encontré $TechDir, salteo el cruce)" }
+} else { Log "`n(technical desk: no encontre $TechDir, salteo el cruce)" }
 Run "llamadas a agentes" (@("python", "scripts/run_fund_shadow.py") + $db + @("runs"))
 Run "estado" (@("python", "scripts/run_fund_shadow.py") + $db + @("status"))
 if ($Variants) {
-    Run "variantes PM de reglas (ETFs, validación fuera de muestra)" @("python", "scripts/backtest_fund_shadow_rules.py",
+    Run "variantes PM de reglas (ETFs, validacion fuera de muestra)" @("python", "scripts/backtest_fund_shadow_rules.py",
         "--universe", "etf", "--start", "2023-01-03", "--variants", "--workers", "4",
         "--out", ("output/fund-shadow-smoke/variants-etf-" + (Get-Date -Format "yyyyMMddHHmmss")))
 } elseif (-not $SkipBacktest) {
