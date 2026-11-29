@@ -27,7 +27,6 @@ _DANGEROUS_FUNCTIONS = re.compile(
     r"\b(pg_sleep|set_config|current_setting|nextval|setval|dblink|lo_import|lo_export|pg_read_file|pg_ls_dir|pg_stat_file)\s*\(",
     re.IGNORECASE,
 )
-_RELATION = re.compile(r"\b(?:from|join)\s+([A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?)", re.IGNORECASE)
 
 
 def _json_safe(value: Any) -> Any:
@@ -61,22 +60,87 @@ def validate_exploratory_sql(sql: str) -> tuple[str, tuple[str, ...]]:
     if _DANGEROUS_FUNCTIONS.search(query):
         raise ToolValidationError("sql contains a forbidden database function")
 
-    relations = tuple(dict.fromkeys(match.group(1).lower() for match in _RELATION.finditer(query)))
+    # The regexes above are a cheap first filter. The decision is taken on the real
+    # PostgreSQL parse tree: a regex missed quoted/qualified names, so
+    # 'JOIN "public"."broker_fills"' skipped the owner-scoped CTE (P1, 29/11/2026).
+    relations = _validate_parse_tree(query)
+    return query, relations
+
+
+# Functions the explorer may call (unqualified or pg_catalog.*). Anything else is rejected.
+_ALLOWED_FUNCTIONS = frozenset({
+    # aggregates
+    "count", "sum", "avg", "min", "max", "stddev", "stddev_samp", "stddev_pop", "variance",
+    "var_samp", "var_pop", "corr", "covar_samp", "covar_pop", "regr_slope", "regr_intercept",
+    "regr_r2", "percentile_cont", "percentile_disc", "mode", "string_agg", "array_agg",
+    "bool_and", "bool_or", "every",
+    # window
+    "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead",
+    "first_value", "last_value",
+    # scalar
+    "abs", "round", "trunc", "floor", "ceil", "ceiling", "sign", "sqrt", "power", "exp", "ln",
+    "log", "width_bucket", "lower", "upper", "length", "substr", "substring", "left", "right",
+    "trim", "btrim", "ltrim", "rtrim", "concat", "replace", "split_part", "position", "to_char",
+    "to_date", "to_timestamp", "date_trunc", "date_part", "extract", "age", "now", "timezone",
+    "make_date", "jsonb_extract_path_text", "json_extract_path_text", "jsonb_typeof",
+    "jsonb_array_length",
+})
+# Node types that could read outside the scoped relations or change state.
+_FORBIDDEN_NODES = (
+    "RangeSubselect", "RangeFunction", "RangeTableFunc", "RangeTableSample", "SubLink",
+    "CommonTableExpr", "WithClause", "IntoClause", "LockingClause", "ParamRef",
+)
+
+
+def _walk(node):
+    from pglast import ast
+
+    if isinstance(node, ast.Node):
+        yield node
+        for name in node.__slots__:
+            yield from _walk(getattr(node, name))
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk(item)
+
+
+def _validate_parse_tree(query: str) -> tuple[str, ...]:
+    try:
+        from pglast import ast, parse_sql
+        from pglast.parser import ParseError
+    except ImportError as exc:  # fail closed: never run unparsed SQL
+        raise ToolValidationError("sql parser unavailable (pglast)") from exc
+    try:
+        statements = parse_sql(query)
+    except ParseError as exc:
+        raise ToolValidationError(f"sql does not parse: {exc}") from exc
+    if len(statements) != 1 or not isinstance(statements[0].stmt, ast.SelectStmt):
+        raise ToolValidationError("only a single SELECT statement is allowed")
+    select = statements[0].stmt
+    if select.larg is not None or select.rarg is not None or select.valuesLists:
+        raise ToolValidationError("set operations and VALUES are not allowed")
+    if select.fromClause and len(select.fromClause) > 1:
+        raise ToolValidationError("comma-style FROM lists are not allowed; use explicit JOIN")
+    relations: list[str] = []
+    for node in _walk(select):
+        kind = type(node).__name__
+        if kind in _FORBIDDEN_NODES:
+            raise ToolValidationError(f"sql construct not allowed: {kind}")
+        if isinstance(node, ast.RangeVar):
+            if node.schemaname is not None or node.catalogname is not None:
+                raise ToolValidationError("schema-qualified relations are not allowed")
+            if node.relname not in _ALLOWED_TABLES:
+                raise ToolValidationError(f"relation not allowed: {node.relname}")
+            relations.append(node.relname)
+        elif isinstance(node, ast.FuncCall):
+            parts = [getattr(part, "sval", None) for part in node.funcname]
+            name = parts[-1]
+            schema = parts[:-1]
+            if schema not in ([], ["pg_catalog"]) or name not in _ALLOWED_FUNCTIONS:
+                raise ToolValidationError(f"function not allowed: {'.'.join(str(p) for p in parts)}")
     if not relations:
         raise ToolValidationError("sql must read at least one allowlisted relation")
-    for relation in relations:
-        if "." in relation:
-            raise ToolValidationError("schema-qualified relations are not allowed")
-        if relation not in _ALLOWED_TABLES:
-            raise ToolValidationError(f"relation not allowed: {relation}")
-
-    # Disallow comma-style cross joins. Explicit JOIN makes relation extraction and owner scoping auditable.
-    from_tail = re.split(r"\b(?:where|group\s+by|order\s+by|limit|offset|having)\b", query, maxsplit=1, flags=re.IGNORECASE)[0]
-    from_pos = re.search(r"\bfrom\b", from_tail, re.IGNORECASE)
-    if from_pos and "," in from_tail[from_pos.end():]:
-        raise ToolValidationError("comma-style FROM lists are not allowed; use explicit JOIN")
-
-    return query, relations
+    return tuple(dict.fromkeys(relations))
 
 
 def _scoped_query(query: str, relations: tuple[str, ...], *, allow_legacy_null: bool, max_rows: int) -> str:

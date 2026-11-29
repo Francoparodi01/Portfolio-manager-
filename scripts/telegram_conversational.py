@@ -118,9 +118,8 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         configured_raw = str(getattr(cfg.scraper, "telegram_chat_id", "") or "").strip()
         configured_owner = int(configured_raw) if configured_raw.lstrip("-").isdigit() else None
 
-        async def refresh() -> str:
-            return await legacy.sync_operational_state(owner_chat_id=chat_id)
-
+        # Read-only: a question never triggers a broker sync or scraping (P1, 29/11/2026).
+        # The answer states the snapshot as-of; refreshing is an explicit operational action.
         result = await run_message(
             message=text,
             database_url=str(cfg.database.url),
@@ -128,7 +127,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             multiuser_enabled=bool(cfg.multiuser_enabled),
             configured_owner_chat_id=configured_owner,
             repo_root=PROJECT_ROOT,
-            refresh_callback=refresh,
+            refresh_callback=None,
         )
         warning = str(result.metadata.get("operational_refresh_warning") or "").strip()
         body = escape(result.answer)

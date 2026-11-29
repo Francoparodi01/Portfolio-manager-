@@ -44,6 +44,10 @@ RUN apt-get update && apt-get install -y \
 
 RUN playwright install chromium
 
+# Own layer after the heavy ones: changing it does not reinstall torch or chromium.
+COPY requirements-agent.txt .
+RUN pip install --no-cache-dir -r requirements-agent.txt
+
 ARG CODE_VERSION=unknown
 ENV CODE_VERSION=${CODE_VERSION}
 

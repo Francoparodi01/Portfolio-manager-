@@ -1,0 +1,2 @@
+# SQL parse tree for the agent explorer (src/agentic/sql_explorer.py).
+pglast>=7.0,<9.0
