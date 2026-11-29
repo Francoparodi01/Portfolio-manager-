@@ -465,7 +465,9 @@ def test_real_core_kernels_offline_deterministic(monkeypatch):
     for i in range(70):
         close = T - timedelta(days=70 - i)
         session = Session(
-            session_id=f"past{i}", open_at=close - timedelta(hours=6), close_at=close
+            # Zero-padded: the core frame is indexed by session_id and must sort
+            # chronologically (frame_quality flags UNSORTED_BARS otherwise).
+            session_id=f"past{i:02d}", open_at=close - timedelta(hours=6), close_at=close
         )
         sessions.append(session)
         price = 80 + i * 0.3 + (i % 3)

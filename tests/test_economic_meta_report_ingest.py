@@ -108,27 +108,27 @@ def test_parse_compact_analysis_matches_visible_analysis_and_operational_turnove
     assert 74.9 < metrics["estimated_cost_bps"] < 75.1
 
 
-def test_ingest_full_analysis_persists_three_shadow_policies_per_ticker(tmp_path):
+def test_ingest_full_analysis_persists_four_shadow_policies_per_ticker(tmp_path):
     path = tmp_path / "shadow.jsonl"
     summary = ingest_analysis_report(REPORT, store_path=path)
 
     assert summary["candidate_count"] == 10
-    assert summary["records_written"] == 30
+    assert summary["records_written"] == 40
     assert summary["capital_effect"] is False
     assert summary["portfolio_turnover"] < 0.35
 
     rows = EconomicMetaShadowStore(path).read_all()
-    assert len(rows) == 30
+    assert len(rows) == 40
     assert {row["ticker"] for row in rows} == {
         "MU", "YPFD", "IREN", "NVDA", "GDX", "NVS", "SPCX", "SNDK", "AMD", "TQQQ"
     }
-    assert {row["policy_name"] for row in rows} == {"META-A", "META-B", "META-C"}
+    assert {row["policy_name"] for row in rows} == {"META-A", "META-B", "META-C", "META-D"}
     assert all(str(row["opportunity_id"]).startswith("analysis:report:") for row in rows)
     assert all(row["capital_effect"] is False for row in rows)
 
     second = ingest_analysis_report(REPORT, store_path=path)
     assert second["records_written"] == 0
-    assert len(EconomicMetaShadowStore(path).read_all()) == 30
+    assert len(EconomicMetaShadowStore(path).read_all()) == 40
 
 
 def test_ingest_compact_analysis_persists_latest_visible_scores(tmp_path):
@@ -136,10 +136,10 @@ def test_ingest_compact_analysis_persists_latest_visible_scores(tmp_path):
     summary = ingest_analysis_report(COMPACT_REPORT, store_path=path)
 
     assert summary["candidate_count"] == 10
-    assert summary["records_written"] == 30
+    assert summary["records_written"] == 40
     assert summary["portfolio_turnover"] < 0.35
     rows = EconomicMetaShadowStore(path).read_all()
-    assert len(rows) == 30
+    assert len(rows) == 40
     i = [row for row in rows if row["ticker"] == "IREN"]
     assert {row["candidate_score"] for row in i} == {-0.050}
     t = [row for row in rows if row["ticker"] == "TQQQ"]

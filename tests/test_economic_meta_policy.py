@@ -47,7 +47,7 @@ def _candidate(
 
 def test_preregistered_policies_are_shadow_only_and_20d_primary() -> None:
     policies = preregistered_policies()
-    assert set(policies) == {"META-A", "META-B", "META-C"}
+    assert set(policies) == {"META-A", "META-B", "META-C", "META-D"}
     for policy in policies.values():
         policy.validate()
         assert policy.primary_horizon_days == 20

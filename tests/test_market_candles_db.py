@@ -24,6 +24,7 @@ class _FakeConnection:
                 "close_price": 11930,
                 "volume": 9963,
                 "source": "COCOS",
+                "identity_count": 1,
             },
             {
                 "ts": datetime(2026, 5, 14, tzinfo=timezone.utc),
@@ -39,6 +40,7 @@ class _FakeConnection:
                 "close_price": 12170,
                 "volume": 7843,
                 "source": "COCOS",
+                "identity_count": 1,
             },
         ]
 

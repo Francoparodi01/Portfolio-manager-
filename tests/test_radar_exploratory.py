@@ -203,7 +203,14 @@ def test_followed_watchlist_combines_sources_and_keeps_latest_per_ticker():
             assert "to_regclass('public.radar_setup_alerts')" in statement
             return True
 
+        async def fetchrow(self, statement, *_args):
+            assert "FROM market_prices" in statement
+            return None  # sin precio base: queda el observado de la alerta o nada
+
         async def fetch(self, statement, *args):
+            if "FROM market_prices" in statement:
+                assert args == (["FSLR", "IEMG"],)
+                return []
             assert args == (123, 30)
             if "FROM radar_exploratory_candidates" in statement:
                 return [{

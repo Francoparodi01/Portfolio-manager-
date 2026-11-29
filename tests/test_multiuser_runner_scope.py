@@ -42,7 +42,10 @@ def test_run_analysis_loads_owner_scoped_portfolio():
 
 
 def test_run_opportunity_loads_owner_scoped_portfolio():
-    cfg = SimpleNamespace(database=SimpleNamespace(url="unused"))
+    cfg = SimpleNamespace(
+        database=SimpleNamespace(url="unused"),
+        scraper=SimpleNamespace(telegram_chat_id=""),
+    )
 
     with patch("scripts.run_opportunity.PortfolioDatabase", _PortfolioDb):
         asyncio.run(run_opportunity._load_portfolio(cfg, owner_chat_id=456))

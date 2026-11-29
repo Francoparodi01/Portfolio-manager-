@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def disposable():
     # Levanta un Postgres descartable con Docker. En el contenedor aislado de tests
     # (sin Docker y con --network none) no hay cómo: se saltea en vez de dar ERROR.
-    if shutil.which('docker') is None:
+    if shutil.which('docker') is None or subprocess.run(
+            ['docker', 'info'], capture_output=True).returncode != 0:
         pytest.skip('requiere Docker para un Postgres descartable')
     name = 'qeef-test-'+uuid.uuid4().hex[:12]
     subprocess.run(['docker', 'run', '-d', '--rm', '--name', name, '--label', 'quantia.qeef.disposable=true',

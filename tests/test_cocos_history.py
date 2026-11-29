@@ -122,7 +122,12 @@ def test_candles_to_frame_preserves_ohlcv_columns():
 
     frame = candles_to_frame(candles)
 
-    assert list(frame.columns) == ["Open", "High", "Low", "Close", "Volume", "Source"]
+    # OHLCV adelante; después la trazabilidad point-in-time de cada vela.
+    assert list(frame.columns) == [
+        "Open", "High", "Low", "Close", "Volume",
+        "BarStart", "BarEnd", "AvailableAt", "RetrievedAt", "IsClosed",
+        "Source", "ProviderSymbol",
+    ]
     assert frame.iloc[-1]["Close"] == 6990.0
     assert frame.attrs["candle_sources"] == ("COCOS",)
     assert frame.attrs["candle_source_counts"] == {"COCOS": 2}

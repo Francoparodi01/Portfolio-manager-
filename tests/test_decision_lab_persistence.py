@@ -49,7 +49,17 @@ def test_prospective_capture_preserves_original_plan_without_mutation():
     from src.decision_lab.capture import capture_plan
     from src.decision_lab.exporter import captured_records
 
-    conn = SimpleNamespace(fetchval=AsyncMock(return_value=True), execute=AsyncMock())
+    persisted = {
+        "owner_chat_id": 123,
+        "run_id": "00000000-0000-0000-0000-000000000123",
+        "created_at": T,
+        "payload_version": "execution-plan-v2",
+    }
+    conn = SimpleNamespace(
+        fetchval=AsyncMock(return_value=True),
+        fetchrow=AsyncMock(return_value=persisted),
+        execute=AsyncMock(return_value="INSERT 0 1"),
+    )
     plan = {
         "cash_before": 1000,
         "feasible": True,

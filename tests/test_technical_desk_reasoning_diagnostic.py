@@ -16,7 +16,10 @@ def inputs(tmp_path, monkeypatch):
         raise AssertionError("NETWORK_FORBIDDEN")
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "getaddrinfo", forbidden)
-    manifest = json.loads((diagnostic.smoke.PHASE / "model-manifest.json").read_bytes())
+    manifest_path = diagnostic.smoke.PHASE / "model-manifest.json"
+    if not manifest_path.exists():
+        pytest.skip("requiere output/technical-desk-stage1b1/free-smoke/model-manifest.json (artefacto local, fuera de git)")
+    manifest = json.loads(manifest_path.read_bytes())
     view, context = full_fixture()
     return diagnostic.make_plan(manifest, view, context), view, context, tmp_path
 

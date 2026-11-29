@@ -49,8 +49,9 @@ def test_run_optimizer_passes_history_frames_to_return_loader(monkeypatch):
     captured = {}
 
     def fake_fetch_returns(tickers, history_frames=None):
-        captured["tickers"] = tickers
-        captured["history_frames"] = history_frames
+        # The optimizer loads returns twice: the universe first, then the Sharpe
+        # contract over the resulting weights. Keep every call.
+        captured.setdefault("calls", []).append((list(tickers), history_frames))
         return pd.DataFrame(
             {
                 "NVDA": [0.01, 0.02, -0.01],
@@ -80,8 +81,9 @@ def test_run_optimizer_passes_history_frames_to_return_loader(monkeypatch):
     )
 
     assert report is not None
-    assert captured["tickers"] == ["AMD", "NVDA"]
-    assert set(captured["history_frames"]) == {"NVDA", "AMD"}
+    universe_tickers, universe_frames = captured["calls"][0]
+    assert universe_tickers == ["AMD", "NVDA"]
+    assert all(set(frames) == {"NVDA", "AMD"} for _tickers, frames in captured["calls"])
 
 
 def test_optimizer_diagnostic_contains_reproduction_inputs(tmp_path):

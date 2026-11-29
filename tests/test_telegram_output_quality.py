@@ -52,9 +52,11 @@ R/R <b>1.3x</b>
 
     output = telegram_bot.compact_radar_report(report)
 
-    assert "Universo: 34 tickers → 12 pasaron screener → 6 ideas rankeadas" in output
-    assert "Gate: <b>NORMAL</b> | VIX 18.4" in output
+    # Resumen simplificado (900cb77): una línea de universo y estado, y el cash aparte.
+    assert "34 analizados · 1 ideas detectadas · estado <b>NORMAL</b>" in output
+    assert "Cash disponible: <b>$3.027 ARS</b>" in output
     assert "Cash libre" not in output
+    assert "Próximo paso: Swap vs AMD — reducir antes de comprar" in output
     assert "Swap vs AMD — reducir antes de comprar (NVDA)" not in output
 
 
@@ -77,11 +79,12 @@ def test_main_menu_is_compact_and_does_not_repeat_button_descriptions():
 def test_help_text_is_mobile_compact_and_scope_safe():
     text = telegram_bot.help_text()
 
-    assert len(text.encode("utf-8")) < 1200
-    assert len(text.splitlines()) <= 24
-    assert "No ejecuta ordenes" in text
-    assert "Ejecucion real: solo fills/movimientos confirmados." in text
-    assert "Radar/shadow/debug: auditoria o exploracion" in text
+    # La ayuda pasó a ser la guía completa de comandos; tiene que entrar en un solo
+    # mensaje de Telegram (4096 caracteres).
+    assert len(text) < 4096
+    assert "No ejecuta órdenes" in text
+    assert "Ejecución real: solo fills/movimientos confirmados." in text
+    assert "Radar/shadow/debug: auditoría o exploración" in text
 
 
 def test_status_is_treated_as_fast_action():
@@ -151,6 +154,7 @@ def test_main_menu_prioritizes_common_actions_and_groups_secondary_views(monkeyp
     assert labels == [
         ["💼 Cartera", "🧠 Plan"],
         ["🔎 Ticker", "🔭 Radar"],
+        ["👁 Seguimiento"],
         ["📅 Balances", "📊 Resultados"],
         ["🧪 Auditoría", "🩺 Estado"],
     ]

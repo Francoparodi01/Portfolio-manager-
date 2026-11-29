@@ -461,7 +461,7 @@ def test_daily_analysis_scheduler_matches_operational_analysis_scope(monkeypatch
 
     cfg = SimpleNamespace(
         database=SimpleNamespace(url="postgresql://unused"),
-        scraper=SimpleNamespace(telegram_bot_token="token", telegram_chat_id="chat"),
+        scraper=SimpleNamespace(telegram_bot_token="token", telegram_chat_id="1234"),
     )
     monkeypatch.setattr(runner, "_is_business_day", lambda: True)
     monkeypatch.setattr(runner, "get_config", lambda: cfg)
@@ -471,15 +471,35 @@ def test_daily_analysis_scheduler_matches_operational_analysis_scope(monkeypatch
 
     asyncio.run(runner.run_daily_analysis())
 
+    # The closing report is the same complete analysis as /analisis_full (no radar),
+    # owner-scoped and exploratory: it never records formal decisions.
+    from src.core.analysis_profile import full_analysis_args
     assert commands == [
-        (
-            runner.sys.executable,
-            "scripts/run_analysis.py",
-            "--no-llm",
-            "--skip-radar",
-        )
+        (runner.sys.executable, *full_analysis_args(1234, persist=False, notify=True)),
     ]
     assert verified == [True]
+
+
+def test_daily_analysis_requires_numeric_owner(monkeypatch):
+    from src.scheduler import runner
+
+    cfg = SimpleNamespace(
+        database=SimpleNamespace(url="postgresql://unused"),
+        scraper=SimpleNamespace(telegram_bot_token="token", telegram_chat_id="chat"),
+    )
+    launched = []
+    monkeypatch.setattr(runner, "_is_business_day", lambda: True)
+    monkeypatch.setattr(runner, "get_config", lambda: cfg)
+    monkeypatch.setattr(runner, "TelegramNotifier", lambda *_args: None)
+
+    async def _create_subprocess_exec(*cmd, **_kwargs):
+        launched.append(cmd)
+
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _create_subprocess_exec)
+
+    asyncio.run(runner.run_daily_analysis())
+
+    assert launched == []
 
 
 def test_radar_audit_capture_persists_without_sending_telegram(monkeypatch):
