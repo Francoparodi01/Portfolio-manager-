@@ -32,6 +32,7 @@ from enum import Enum
 from typing import Optional
 
 from src.analysis.contextual_contracts import evaluate_authority, finite_number
+from src.analysis import v4_candidates
 from src.analysis.enums import DecisionType, DeprecatedEnumMeta
 
 logger = logging.getLogger(__name__)
@@ -239,6 +240,8 @@ class DecisionIntent:
     asset_view: str = "UNKNOWN"
     data_quality: dict = field(default_factory=dict)
     authority_shadow: dict = field(default_factory=dict)
+    # v4 candidato 5: fracción invertida de la cartera para medir concentración (1.0 = total).
+    invested_fraction: float = 1.0
 
     def __post_init__(self) -> None:
         if self.theoretical_target_weight is None:
@@ -496,6 +499,22 @@ def _buy_guard(
     )
 
 
+def _concentration_weight(current_weight: float, invested_fraction: float = 1.0) -> float:
+    """Peso para los umbrales de concentración: sobre el total, o sobre lo invertido (v4 #5)."""
+    w = float(current_weight or 0.0)
+    if invested_fraction >= 1.0 or invested_fraction <= 1e-9:
+        return w
+    return w / invested_fraction
+
+
+def _invested_fraction(current_positions, portfolio_value_ars: float) -> float:
+    if not v4_candidates.enabled("concentration_on_invested") or portfolio_value_ars <= 0:
+        return 1.0
+    invested = sum(max(0.0, float(getattr(p, "market_value_ars", 0.0) or 0.0))
+                   for p in (current_positions or {}).values())
+    return min(1.0, max(0.0, invested / portfolio_value_ars)) or 1.0
+
+
 def _sell_guard(
     score: Optional[float],
     conv: Optional[float],
@@ -503,6 +522,7 @@ def _sell_guard(
     w_opt: float,
     delta: float,
     signal: Optional[AssetSignal] = None,
+    invested_fraction: float = 1.0,
 ) -> tuple[DecisionType, str, str]:
     """
     Devuelve:
@@ -514,8 +534,9 @@ def _sell_guard(
     - Score negativo operable sí permite venta.
     """
     rango, label = classify_score(score)
-    high_concentration = w_cur >= MAX_WEIGHT_CONC
-    hard_concentration = w_cur >= MAX_WEIGHT_HARD_CONC
+    conc_weight = _concentration_weight(w_cur, invested_fraction)
+    high_concentration = conc_weight >= MAX_WEIGHT_CONC
+    hard_concentration = conc_weight >= MAX_WEIGHT_HARD_CONC
 
     strong_uptrend = bool(
         signal is not None
@@ -644,6 +665,7 @@ def derive_decision_intents(
     if not finite_number(portfolio_value_ars, 0):
         raise ValueError("INVALID_PORTFOLIO_VALUE_ARS")
     intents: list[DecisionIntent] = []
+    invested_fraction = _invested_fraction(current_positions, portfolio_value_ars)
 
     trades = getattr(rebalance_report, "trades", []) or []
 
@@ -676,6 +698,7 @@ def derive_decision_intents(
                 w_opt=w_opt,
                 delta=delta,
                 signal=sig,
+                invested_fraction=invested_fraction,
             )
 
             # Si el guard permitió vender, respetar liquidación completa.
@@ -697,6 +720,7 @@ def derive_decision_intents(
                     w_opt=w_opt,
                     delta=delta,
                     signal=sig,
+                    invested_fraction=invested_fraction,
                 )
 
         # ── BUY ─────────────────────────────────────────────────────────────
@@ -739,6 +763,7 @@ def derive_decision_intents(
             portfolio_intent=portfolio_intent(w_cur, w_opt),
             theoretical_target_weight=round(w_opt, 4),
             executable_target_weight=round(w_cur, 4),
+            invested_fraction=invested_fraction,
         ))
 
     priority_order = {
@@ -786,7 +811,8 @@ def _sell_origin(decision: DecisionIntent, active_buy_tickers: set[str]) -> str:
     if _signal_backed_sell(decision.score):
         return "SIGNAL"
     funds_rotation = any(t in active_buy_tickers for t in decision.funding_for)
-    concentrated = float(decision.current_weight or 0.0) > MAX_WEIGHT_CONC
+    concentrated = _concentration_weight(
+        decision.current_weight, decision.invested_fraction) > MAX_WEIGHT_CONC
     if funds_rotation and concentrated:
         return "CONCENTRATION+ROTATION"
     if funds_rotation:
@@ -803,7 +829,7 @@ def _independent_sell_amount(
         return total
     independent_target = max(
         float(decision.target_weight or 0.0),
-        MAX_WEIGHT_CONC,
+        MAX_WEIGHT_CONC * min(1.0, float(decision.invested_fraction or 1.0)),
     )
     independent_delta = max(
         0.0,

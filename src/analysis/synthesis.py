@@ -31,6 +31,7 @@ import requests
 import numpy as np
 
 from src.analysis.contextual_contracts import finite_number
+from src.analysis import v4_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,10 @@ def blend_scores(ticker: str, technical_signal: str, technical_strength: float,
         if not finite_number(value, low, high):
             raise ValueError(f"INVALID_SYNTHESIS_INPUT:{name}")
     layers = []
+    # v4 candidato 4: las capas comunes a la cartera (macro y drawdown del portfolio) no
+    # entran al score por ticker; el régimen sigue actuando por el gate. Sin reescalar.
+    common_out = v4_candidates.enabled("no_common_layers")
+    macro_weight = 0.0 if common_out else LAYER_WEIGHTS["macro"]
 
     # ── Técnico ───────────────────────────────────────────────────────────────
     tech_raw = _map_tech(technical_signal, technical_strength, technical_score_raw)
@@ -193,8 +198,8 @@ def blend_scores(ticker: str, technical_signal: str, technical_strength: float,
 
     # ── Macro ──────────────────────────────────────────────────────────────────
     layers.append(LayerScore(
-        "macro", macro_score, LAYER_WEIGHTS["macro"],
-        macro_score * LAYER_WEIGHTS["macro"]
+        "macro", macro_score, macro_weight,
+        macro_score * macro_weight
     ))
 
     # ── Riesgo — penaliza solo condiciones extremas ────────────────────────────
@@ -204,7 +209,7 @@ def blend_scores(ticker: str, technical_signal: str, technical_strength: float,
     rp = {"LOW": 0.05, "NORMAL": 0.00, "ELEVATED": 0.00,
           "HIGH": -0.05, "EXTREME": -0.40}.get(rl, 0.0)
     warnings = risk_position.get("warnings", [])
-    if any("drawdown" in w.lower() for w in warnings):
+    if any("drawdown" in w.lower() for w in warnings) and not common_out:
         rp -= 0.10   # drawdown activo del portfolio → señal de cautela
     layers.append(LayerScore(
         "risk", rp, LAYER_WEIGHTS["risk"],
@@ -233,11 +238,12 @@ def blend_scores(ticker: str, technical_signal: str, technical_strength: float,
             reasons=tech.reasons,
         )
 
+        macro_extra = 0.0 if common_out else extra
         layers[1] = LayerScore(
             "macro",
             macro.raw_score,
-            macro.weight + extra,
-            macro.raw_score * (macro.weight + extra),
+            macro.weight + macro_extra,
+            macro.raw_score * (macro.weight + macro_extra),
             reasons=macro.reasons,
         )
 

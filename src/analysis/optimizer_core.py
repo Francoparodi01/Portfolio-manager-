@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from .macro import MacroSnapshot, score_macro_for_ticker
+from . import v4_candidates
 
 import numpy as np
 
@@ -453,7 +454,8 @@ def _write_optimizer_diagnostic(payload: dict, path: str | Path | None = None) -
 
 
 def _optimize_black_litterman(returns, universe, score_map, tau=TAU,
-                               risk_aversion=RISK_AVERSION, w_max_arr=None, write_diagnostics=True):
+                               risk_aversion=RISK_AVERSION, w_max_arr=None, write_diagnostics=True,
+                               cash_asset=False):
     lower_bounds = np.full(len(universe), W_MIN)
     upper_bounds = (
         w_max_arr.astype(float)
@@ -501,11 +503,13 @@ def _optimize_black_litterman(returns, universe, score_map, tau=TAU,
         ef_lower = lower_bounds.copy()
         ef_upper = upper_bounds.copy()
 
-        if cash_floor > 1e-9:
+        if cash_asset or cash_floor > 1e-9:
             cash_ticker = "__CASH__"
+            # v4 candidato 2: el cash es un activo de retorno 0 nominal, libre entre el
+            # piso de los topes y 100%; sin el candidato queda fijo en ese piso, a RF.
             ef_returns = pd.concat([
                 ef_returns,
-                pd.Series({cash_ticker: RF_ANNUAL}, dtype=float),
+                pd.Series({cash_ticker: 0.0 if cash_asset else RF_ANNUAL}, dtype=float),
             ])
             ef_cov = ef_cov.reindex(
                 index=[*universe, cash_ticker],
@@ -514,7 +518,7 @@ def _optimize_black_litterman(returns, universe, score_map, tau=TAU,
             )
             ef_cov.loc[cash_ticker, cash_ticker] = 1e-10
             ef_lower = np.append(ef_lower, cash_floor)
-            ef_upper = np.append(ef_upper, cash_floor)
+            ef_upper = np.append(ef_upper, 1.0 if cash_asset else cash_floor)
             logger.info(
                 "BL caps sum %.2f%%; fixed cash %.2f%% without inflating caps",
                 upper_bounds.sum() * 100,
@@ -531,13 +535,17 @@ def _optimize_black_litterman(returns, universe, score_map, tau=TAU,
                 "BL bounds: %s",
                 {t: f"{lo:.0%}-{hi:.0%}" for t, lo, hi in zip(universe, lower_bounds, upper_bounds)},
             )
-        ef.max_sharpe(risk_free_rate=RF_ANNUAL)
+        if cash_asset:
+            ef.max_quadratic_utility(risk_aversion=risk_aversion)
+        else:
+            ef.max_sharpe(risk_free_rate=RF_ANNUAL)
         raw = dict(zip(ef.tickers, np.asarray(ef.weights, dtype=float)))
         weights = np.array([raw.get(t, W_MIN) for t in universe], dtype=float)
         weights = np.clip(weights, W_MIN, upper_bounds)
         cash_weight = float(raw.get("__CASH__", 0.0))
         logger.info(f"BL weights: { {t: f'{v:.1%}' for t, v in zip(universe, weights)} }")
-        note = "PyPortfolioOpt BL; equal prior + score views; max_sharpe"
+        note = ("PyPortfolioOpt BL; equal prior + score views; "
+                + ("max_quadratic_utility; cash as asset" if cash_asset else "max_sharpe"))
         if cash_weight > 1e-9:
             note += f"; cash {cash_weight:.1%} from caps"
         return weights, "BLACK_LITTERMAN", note
@@ -650,6 +658,17 @@ def _build_universe(current_positions, synthesis_results, market_assets) -> list
     return sorted(universe)
 
 
+def _optimizable_budget(current_w_map, optimizable_set, cash_ars, portfolio_value_ars,
+                        *, cash_in_budget=False) -> float:
+    """Fracción de la cartera que reparte el optimizer (misma cuenta que run_optimizer)."""
+    frozen = sum(w for t, w in current_w_map.items() if t not in optimizable_set)
+    reserved = (
+        max(0.0, float(cash_ars or 0.0)) / portfolio_value_ars
+        if portfolio_value_ars > 0 and not cash_in_budget else 0.0
+    )
+    return max(0.0, 1.0 - frozen - reserved)
+
+
 # ── Pipeline principal ────────────────────────────────────────────────────────
 
 def run_optimizer(
@@ -741,20 +760,38 @@ def run_optimizer(
             min(cap, INVERSE_ETF_W_MAX) if str(t).upper() in INVERSE_ETF_TICKERS else cap
             for t, cap in zip(universe, w_max_arr)
         ])
-        logger.info(f"W_MAX ({gate_state}): { {t: f'{v:.0%}' for t, v in zip(universe, w_max_arr)} }")
-
         # ── PASO 6: Seleccionar método y optimizar ────────────────────────────
         method, reason = _select_method(macro_regime, vix, gate_state)
         actual_engine = method
         engine_note = ""
+        cash_asset = method == "BLACK_LITTERMAN" and v4_candidates.enabled("cash_as_asset")
+
+        if v4_candidates.enabled("optimizer_follows_planner"):
+            # v4 candidato 3: lo que el planner no compraría (score < SCORE_BUY_MIN) no puede
+            # recibir más peso que el actual. Los topes van en unidades del presupuesto.
+            from src.analysis.execution_planner import SCORE_BUY_MIN
+
+            budget = _optimizable_budget(
+                current_w_map, set(universe), cash_ars, portfolio_value_ars,
+                cash_in_budget=cash_asset,
+            )
+            if budget > 1e-9:
+                w_max_arr = np.array([
+                    max(min(cap, current_w_map.get(t, 0.0) / budget), W_MIN)
+                    if score_map.get(t, 0.0) < SCORE_BUY_MIN else cap
+                    for t, cap in zip(universe, w_max_arr)
+                ])
+        logger.info(f"W_MAX ({gate_state}): { {t: f'{v:.0%}' for t, v in zip(universe, w_max_arr)} }")
 
         if method == "BLACK_LITTERMAN":
             tau = TAU * 0.5 if macro_regime.get("market") == "risk_off" else TAU
             raw_weights, actual_engine, engine_note = _optimize_black_litterman(
                 returns, universe, score_map, tau=tau,
                 risk_aversion=RISK_AVERSION, w_max_arr=w_max_arr,
-                write_diagnostics=write_diagnostics,
+                write_diagnostics=write_diagnostics, cash_asset=cash_asset,
             )
+            # Si BL cae al fallback, el cash vuelve a quedar reservado como hoy.
+            cash_asset = cash_asset and actual_engine == "BLACK_LITTERMAN"
         elif method == "MIN_VARIANCE":
             raw_weights = _optimize_min_variance_np(mu_ann, cov, universe, w_max_arr)
         elif method == "RISK_PARITY":
@@ -772,7 +809,7 @@ def run_optimizer(
         )
         reserved_cash_weight = (
             max(0.0, float(cash_ars or 0.0)) / portfolio_value_ars
-            if portfolio_value_ars > 0 else 0.0
+            if portfolio_value_ars > 0 and not cash_asset else 0.0
         )
         optimizable_budget = max(0.0, 1.0 - frozen_weight - reserved_cash_weight)
         raw_asset_sum = max(0.0, float(np.sum(raw_weights)))

@@ -27,6 +27,9 @@ from src.analysis import macro, opportunity_screener as opportunity
 ROOT = Path(sys.argv[1]).resolve()
 EVIDENCE = ROOT/'input'
 SCHEDULE = prepare_spec(json.loads((ROOT/'job.json').read_text())['spec'])
+# Lote v4: candidatos preregistrados que pide el A/B (apagados si la spec no los nombra).
+from src.analysis import v4_candidates
+V4_CANDIDATES = v4_candidates.activate(SCHEDULE.get('v4_candidates'))
 CAPTURE = json.loads((EVIDENCE/'research_data_capture.json').read_text())
 ROWS = {x['name']: x['rows'] for x in CAPTURE['observations']}
 TICKERS = SCHEDULE['tickers'] or sorted({r['ticker'] for r in ROWS['intraday_points']})
