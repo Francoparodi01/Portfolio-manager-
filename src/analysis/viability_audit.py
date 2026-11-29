@@ -37,6 +37,7 @@ from src.analysis.audit_inference import (
     rank_ic,
     rank_ic_interval,
 )
+from src.analysis.holdout_contract import IN_PROGRESS, HoldoutEvaluation, evaluate_holdout
 from src.analysis.regression_audit import DEFAULT_HORIZONS, normalize_decision_frame
 
 
@@ -69,6 +70,9 @@ class ViabilityAuditConfig:
     prospective_target: int = 40
     # Result of checking the rules freeze manifest ("reglas intactas..." / "REGLAS MODIFICADAS...").
     freeze_note: Optional[str] = None
+    # Preregistered holdout contract (config/holdout_contract.json) and freeze status.
+    holdout_contract: Optional[dict] = None
+    freeze_ok: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,7 @@ class ViabilityAuditReport:
     prospective: Optional[HorizonMetrics] = None
     prospective_target: int = 40
     freeze_note: Optional[str] = None
+    holdout: Optional[HoldoutEvaluation] = None
 
 
 async def load_viability_decision_log(config: ViabilityAuditConfig) -> pd.DataFrame:
@@ -475,6 +480,17 @@ def run_viability_audit_sync(
             prospective_df, scope="bot_only", horizon="5d", cost=cost,
             position_fraction=config.position_fraction,
         )
+    holdout = None
+    if config.holdout_contract and config.frozen_since:
+        start = pd.Timestamp(config.frozen_since)
+        start = start.tz_localize("America/Argentina/Buenos_Aires") if start.tzinfo is None else start
+        decided = pd.to_datetime(df.get("decided_at"), utc=True, errors="coerce")
+        holdout = evaluate_holdout(
+            df[_scope_mask(df, "bot_only") & (decided >= start)],
+            config.holdout_contract,
+            frozen_since=config.frozen_since,
+            freeze_ok=config.freeze_ok,
+        )
     gates = _build_gates(metrics, config, df=df, cost=cost)
     verdict, verdict_level = _build_verdict(gates)
 
@@ -495,6 +511,7 @@ def run_viability_audit_sync(
         prospective=prospective,
         prospective_target=config.prospective_target,
         freeze_note=config.freeze_note,
+        holdout=holdout,
     )
 
 
@@ -652,6 +669,7 @@ def render_viability_audit(report: ViabilityAuditReport) -> str:
             lines.append(
                 f"IC <b>{_fmt_float(p5.ic_final)}</b> {escape(fmt_interval(p5.ic_interval, _fmt_float))}"
             )
+        lines += render_holdout_lines(report.holdout)
         lines.append(
             "<i>Solo decisiones posteriores al congelamiento: es la evidencia que no se pudo ajustar mirando resultados.</i>"
         )
@@ -666,6 +684,36 @@ def render_viability_audit(report: ViabilityAuditReport) -> str:
     ]
 
     return "\n".join(lines)
+
+
+HOLDOUT_ICONS = {
+    "APPROVED": "✅", "REJECTED": "❌", "INCONCLUSIVE": "🟡", "IN_PROGRESS": "⏳",
+    "INVALID_FREEZE": "⚠️", "NOT_PREREGISTERED": "📝",
+}
+
+
+def render_holdout_lines(holdout: Optional[HoldoutEvaluation]) -> list[str]:
+    """Preregistered holdout verdict, separate from the general (whole-window) verdict."""
+    if holdout is None:
+        return []
+    p, s = holdout.primary or {}, holdout.sensitivity or {}
+    lines = [
+        f"{HOLDOUT_ICONS.get(holdout.status, '⚪')} Holdout ({escape(holdout.contract_version)}, "
+        f"{escape(holdout.contract_sha256[:8])}): <b>{escape(holdout.label)}</b>",
+        f"Muestra {holdout.horizon.upper()}: n<b>{holdout.n}</b>/{holdout.min_n} · "
+        f"fechas <b>{holdout.n_dates}</b>/{holdout.min_dates}"
+        + (f" · {holdout.pending} sin madurar" if holdout.pending else "")
+        + (f" · {holdout.excluded_no_benchmark} sin benchmark" if holdout.excluded_no_benchmark else ""),
+    ]
+    if holdout.n:
+        prefix = "<i>parcial, no evaluable</i> · " if holdout.status == IN_PROGRESS else ""
+        lines.append(
+            f"{prefix}exceso neto <b>{_fmt_pct(p.get('estimate'))}</b> {escape(fmt_interval(p, _fmt_pct))}"
+            f" · a 100 pb {_fmt_pct(s.get('estimate'))} {escape(fmt_interval(s, _fmt_pct))}"
+        )
+    if holdout.post_target_n:
+        lines.append(f"<i>{holdout.post_target_n} decisiones posteriores a la meta: informativas, no cambian el veredicto.</i>")
+    return lines
 
 
 def render_viability_chart(
