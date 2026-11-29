@@ -317,6 +317,18 @@ CREATE TABLE IF NOT EXISTS execution_plans (
     payload_version     TEXT NOT NULL DEFAULT 'execution-plan-v1'
 );
 
+-- Macro, régimen y gate que usó producción en cada plan formal (lote v4).
+CREATE TABLE IF NOT EXISTS execution_plan_macro (
+    execution_plan_id   UUID PRIMARY KEY REFERENCES execution_plans(id) ON DELETE CASCADE,
+    run_id              UUID,
+    created_at          TIMESTAMPTZ NOT NULL,
+    payload             JSONB NOT NULL,
+    payload_version     TEXT NOT NULL DEFAULT 'plan-macro-v1'
+);
+
+CREATE INDEX IF NOT EXISTS idx_execution_plan_macro_created_at
+    ON execution_plan_macro(created_at DESC);
+
 CREATE TABLE IF NOT EXISTS order_intents (
     id                  BIGSERIAL PRIMARY KEY,
     execution_plan_id   UUID NOT NULL REFERENCES execution_plans(id) ON DELETE CASCADE,

@@ -1058,6 +1058,56 @@ def _portfolio_snapshot_id_from_snapshot(portfolio_snapshot: dict | None) -> str
     return str(value).strip() if value else None
 
 
+def _finite_or_none(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value if isinstance(value, str) else None
+    return number if np.isfinite(number) else None
+
+
+def plan_macro_payload(macro_snap, macro_regime, execution_plan, rebalance_report=None) -> dict:
+    """Macro, régimen y gate con los que producción armó el plan (execution_plan_macro).
+
+    Se guarda en la misma transacción que el plan formal, así que nunca lanza: si algo no
+    se puede serializar queda como texto, para no impedir que se guarde el plan."""
+    def plain(value):
+        if hasattr(value, "isoformat"):
+            return value.isoformat()
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(v) for v in value]
+        if isinstance(value, (bool, str)) or value is None:
+            return value
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        return number if np.isfinite(number) else None
+
+    try:
+        if hasattr(macro_snap, "to_dict"):
+            snapshot = macro_snap.to_dict()
+        elif isinstance(macro_snap, dict):
+            snapshot = macro_snap
+        else:
+            snapshot = dict(getattr(macro_snap, "__dict__", {}) or {})
+        regime = macro_regime if isinstance(macro_regime, dict) else {"value": str(macro_regime)}
+        optimization = getattr(rebalance_report, "optimization", None)
+        return plain({
+            "macro_snapshot": snapshot,
+            "macro_regime": regime,
+            "plan_gate": str(getattr(execution_plan, "gate", "UNKNOWN") or "UNKNOWN"),
+            "risk_gate_state": getattr(rebalance_report, "risk_gate_state", None),
+            "risk_gate_reason": getattr(rebalance_report, "risk_gate_reason", None),
+            "optimizer_method": getattr(optimization, "method", None),
+            "optimizer_engine": getattr(optimization, "actual_engine", None),
+        })
+    except Exception as exc:  # nunca frena la persistencia del plan
+        return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 async def _save_execution_plan_events(
     *,
     cfg,
@@ -1077,6 +1127,7 @@ async def _save_execution_plan_events(
     corporate_action_flags: list[PriceQualityFlag] | None = None,
     upcoming_earnings_events: list[UpcomingEarningsEvent] | None = None,
     qeef_bundle=None,
+    rebalance_report=None,
 ) -> list[int]:
     """
     Guarda el ExecutionPlan, sus OrderIntent y eventos compatibles en decision_log.
@@ -1491,6 +1542,20 @@ async def _save_execution_plan_events(
         if inserted != "INSERT 0 1":
             raise RuntimeError("formal execution_plan insert did not persist one row")
 
+    async def _persist_plan_macro(conn) -> None:
+        # Mismo transaction que el plan: si el plan no se guarda, esto tampoco.
+        await conn.execute(
+            """
+            INSERT INTO execution_plan_macro (execution_plan_id, run_id, created_at, payload)
+            VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)
+            """,
+            str(execution_plan_id),
+            run_id_to_db(run_id),
+            plan_created_at,
+            _json.dumps(plan_macro_payload(macro_snap, macro_regime, execution_plan, rebalance_report),
+                        default=str, allow_nan=False),
+        )
+
     async def _persist_hold_observations(conn) -> int:
         layers_by_ticker: dict[str, dict] = {}
         price_by_ticker = dict(position_price_by_ticker)
@@ -1626,6 +1691,7 @@ async def _save_execution_plan_events(
         # the whole bundle, including auxiliary evidence and HOLD observations.
         async with conn.transaction():
             await _persist_execution_plan(conn)
+            await _persist_plan_macro(conn)
             hold_saved = await _persist_hold_observations(conn)
             sequence_no = 0
             for order in (getattr(execution_plan, "sell_orders", []) or []):
@@ -4383,6 +4449,7 @@ async def main(
                 corporate_action_effects=corporate_action_effects,
                 corporate_action_flags=corporate_action_flags,
                 upcoming_earnings_events=upcoming_earnings_events,
+                rebalance_report=rebalance_report,
             )
             logger.info(f"Eventos ExecutionPlan guardados en DB: ids={saved}")
         except Exception as e:
