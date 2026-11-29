@@ -1,0 +1,24 @@
+# Mismos bytes en Windows, en `git archive` y en las imágenes Linux.
+# Varios contratos fijan un sha256 sobre bytes crudos (por ejemplo, las políticas
+# preregistradas del technical desk); con autocrlf=true esos hashes no coinciden.
+* text=auto eol=lf
+
+# Scripts de Windows: CRLF en el working tree (el índice sigue en LF).
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binarios
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.zip binary
+*.tgz binary
+*.gz binary
+*.parquet binary
+*.pkl binary
