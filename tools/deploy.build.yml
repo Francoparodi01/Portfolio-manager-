@@ -1,0 +1,16 @@
+# Solo para el build: toma el código del worktree limpio en origin/main.
+# Las rutas se resuelven desde la raíz del repo (directorio del proyecto).
+services:
+  scheduler:
+    build:
+      context: ../.worktrees/quantia-deploy
+  telegram_bot:
+    build:
+      context: ../.worktrees/quantia-deploy
+  backtest_worker:
+    build:
+      context: ../.worktrees/quantia-deploy
+  monitor_api:
+    build:
+      context: ../.worktrees/quantia-deploy
+      dockerfile: Dockerfile.api
