@@ -65,15 +65,23 @@ CREATE OR REPLACE VIEW agent_scope.position_hold_observations WITH (security_bar
     JOIN agent_scope.owner_binding b ON b.role_name = current_user
     WHERE t.owner_chat_id = b.owner_chat_id OR (b.include_legacy_null AND t.owner_chat_id IS NULL);
 
--- The app checks that the role is bound to the chat it answers for.
+-- The app checks that the role is bound to the chat it answers for. A definer-rights function
+-- would switch current_user to the function owner and never find the agent's row, so the
+-- lookup goes through a view (current_user stays the caller) and the function is INVOKER.
+-- The role sees only its own binding row; the owner_binding table stays unreadable.
+CREATE OR REPLACE VIEW agent_scope.my_binding WITH (security_barrier = true) AS
+    SELECT b.owner_chat_id, b.include_legacy_null FROM agent_scope.owner_binding b
+    WHERE b.role_name = current_user;
+
 CREATE OR REPLACE FUNCTION agent_scope.bound_owner() RETURNS bigint
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = agent_scope, pg_temp AS
-$$ SELECT owner_chat_id FROM agent_scope.owner_binding WHERE role_name = current_user $$;
+    LANGUAGE sql STABLE SECURITY INVOKER SET search_path = agent_scope, pg_temp AS
+$$ SELECT owner_chat_id FROM agent_scope.my_binding $$;
 REVOKE ALL ON FUNCTION agent_scope.bound_owner() FROM PUBLIC;
 
 GRANT USAGE ON SCHEMA agent_scope TO quantia_agent_ro;
 GRANT SELECT ON agent_scope.decision_log, agent_scope.portfolio_snapshots,
-                agent_scope.broker_fills, agent_scope.position_hold_observations TO quantia_agent_ro;
+                agent_scope.broker_fills, agent_scope.position_hold_observations,
+                agent_scope.my_binding TO quantia_agent_ro;
 GRANT EXECUTE ON FUNCTION agent_scope.bound_owner() TO quantia_agent_ro;
 
 -- Self-check before COMMIT: any failure rolls the whole migration back.
