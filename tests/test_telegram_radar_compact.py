@@ -30,6 +30,7 @@ telegram_constants_module.ParseMode = types.SimpleNamespace(HTML="HTML")
 
 telegram_error_module = types.ModuleType("telegram.error")
 telegram_error_module.BadRequest = Exception
+telegram_error_module.TimedOut = type("TimedOut", (Exception,), {})
 
 telegram_ext_module = types.ModuleType("telegram.ext")
 telegram_ext_module.Application = object
