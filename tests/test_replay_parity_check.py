@@ -81,3 +81,10 @@ def test_evaluate_reports_inputs_without_letting_them_decide():
 def test_same_inputs():
     snapshot = dict(scraped_at="x", cash=1000.0, positions=[dict(ticker="AMD", quantity=10)])
     assert compare_inputs(trace(), snapshot)["status"] == "SAME_INPUTS"
+
+
+def test_gate_is_reported_as_an_input():
+    t = trace(sells=[("AMD", 100)])
+    t["main_return"]["execution_plan"]["gate"] = "CAUTIOUS"
+    result = evaluate(t, prod(("AMD", "SELL", 100)), 0.10)
+    assert result["gate"] == dict(replay="CAUTIOUS", production="NORMAL", same=False)

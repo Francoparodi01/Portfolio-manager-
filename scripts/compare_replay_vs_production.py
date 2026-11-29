@@ -169,9 +169,14 @@ def evaluate(trace: dict, production: dict, tolerance: float) -> dict:
     if production["plan"] is None:
         return dict(status="NOT_EVALUABLE", reason="No hay execution_plan de produccion en la ventana del corte.")
     result = compare_orders(replay_orders(replay_plan(trace)), production["orders"], tolerance)
+    replay_gate = (replay_plan(trace) or {}).get("gate")
     result.update(cutoff_art=trace.get("cutoff_art"), production_plan=production["plan"],
                   production_blocked=production["blocked"],
-                  inputs=compare_inputs(trace, production["snapshot"]))
+                  inputs=compare_inputs(trace, production["snapshot"]),
+                  # Macro is an input too: a different gate explains different orders.
+                  gate=dict(replay=replay_gate, production=production["plan"].get("gate"),
+                            same=replay_gate == production["plan"].get("gate")),
+                  macro_lineage={k: v.get("status") for k, v in (trace.get("macro_lineage") or {}).items()})
     return result
 
 

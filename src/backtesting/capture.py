@@ -154,17 +154,20 @@ def capture_macro(spec: dict, dest: Path):
     from src.analysis.macro import MACRO_TICKERS
     start=datetime.fromisoformat(spec['start']).replace(tzinfo=ART)-timedelta(days=180)
     end=datetime.fromisoformat(spec['asof'])+timedelta(days=1)
-    payload={'captured_at':datetime.now(timezone.utc).isoformat(),'series':{},'argentina':{},'errors':[]}
+    payload={'captured_at':datetime.now(timezone.utc).isoformat(),'series':{},'intraday':{},'argentina':{},'errors':[]}
+    # Production reads today's bar in progress; 1h bars rebuild it at each cutoff (macro_vintage).
+    intraday_start=datetime.fromisoformat(spec['start']).replace(tzinfo=ART)-timedelta(days=3)
     for field,ticker in MACRO_TICKERS.items():
-        url=f'https://query1.finance.yahoo.com/v8/finance/chart/{quote(ticker,safe="")}?period1={int(start.timestamp())}&period2={int(end.timestamp())}&interval=1d'
-        try:
-            response=requests.get(url,headers={'User-Agent':'Mozilla/5.0 Quantia historical research'},timeout=25)
-            response.raise_for_status(); result=response.json()['chart']['result'][0]
-            points=[dict(ts=datetime.fromtimestamp(t,timezone.utc).isoformat(),close=float(c))
-                    for t,c in zip(result['timestamp'],result['indicators']['quote'][0]['close']) if c is not None]
-            payload['series'][field]=dict(source=url,timezone=result['meta']['exchangeTimezoneName'],points=points)
-        except Exception as exc:
-            payload['errors'].append({'field':field,'error':type(exc).__name__})
+        for kind,first,interval in (('series',start,'1d'),('intraday',intraday_start,'1h')):
+            url=f'https://query1.finance.yahoo.com/v8/finance/chart/{quote(ticker,safe="")}?period1={int(first.timestamp())}&period2={int(end.timestamp())}&interval={interval}'
+            try:
+                response=requests.get(url,headers={'User-Agent':'Mozilla/5.0 Quantia historical research'},timeout=25)
+                response.raise_for_status(); result=response.json()['chart']['result'][0]
+                points=[dict(ts=datetime.fromtimestamp(t,timezone.utc).isoformat(),close=float(c))
+                        for t,c in zip(result.get('timestamp') or [],result['indicators']['quote'][0].get('close') or []) if c is not None]
+                payload[kind][field]=dict(source=url,timezone=result['meta']['exchangeTimezoneName'],interval=interval,points=points)
+            except Exception as exc:
+                payload['errors'].append({'field':field,'interval':interval,'error':type(exc).__name__})
     for field,endpoint,value in [('ccl','cotizaciones/dolares/contadoconliqui','venta'),('riesgo_pais','finanzas/indices/riesgo-pais','valor')]:
         url='https://api.argentinadatos.com/v1/'+endpoint
         try:

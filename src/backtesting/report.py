@@ -121,7 +121,7 @@ def summarize(path: Path, returncode: int) -> dict:
     assets = final['assets'] if final else []
     alerts = [
         'Simulación retrospectiva con el motor actual; no reproduce necesariamente la versión histórica del bot.',
-        'Macro reconstruida con cierres diarios anteriores. No conserva la publicación original intradiaria.',
+        'Macro reconstruida como la ve producción: cierres diarios anteriores + la barra del día armada con la última barra de 1 h completa antes del corte. No es la publicación original; Argentina (CCL, riesgo país) usa el dato del día anterior.',
         'Cotización registrada posterior al análisis + costos modelados; sin garantía de liquidez, spread ni ejecución real.',
         'Comisión y deslizamiento elegidos se aplican a los fills simulados. Los criterios y costos internos de planificación conservan la configuración de producción.',
         'Sin dividendos en efectivo, impuestos, inflación, rendimiento del efectivo ni comparación validada con HOLD.',

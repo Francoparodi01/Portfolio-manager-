@@ -19,6 +19,7 @@ from src.backtesting.ledger import Ledger, dt
 from src.backtesting.store import write
 from src.backtesting.bridge import install_cash_bridge, prepare_spec
 from src.backtesting.parity import clone_start_portfolio, is_parity, replay_engine_kwargs
+from src.backtesting.macro_vintage import series_at
 import pandas as pd
 from scripts import run_analysis as engine
 from src.analysis import macro, opportunity_screener as opportunity
@@ -89,14 +90,13 @@ def recovered_macro():
     snap=macro.MacroSnapshot(fetched_at=NOW)
     lineage={}
     for field,series in MACRO_DATA['series'].items():
-        tz=ZoneInfo(series['timezone'])
-        eligible=[r for r in series['points'] if dt(r['ts']).astimezone(tz).date()<NOW.astimezone(tz).date()]
-        if len(eligible)<2:continue
-        values=[r['close'] for r in eligible]
+        intraday=(MACRO_DATA.get('intraday') or {}).get(field) or {}
+        seen=series_at(series['points'],intraday.get('points'),series['timezone'],NOW)
+        if seen is None:continue
+        values=seen['values']
         setattr(snap,field,values[-1]);setattr(snap,field+'_chg',(values[-1]/values[-2]-1)*100)
         if hasattr(snap,field+'_trend'):setattr(snap,field+'_trend',macro._trend_slope(pd.Series(values),20))
-        lineage[field]=dict(status='RECONSTRUCTED_PREVIOUS_CLOSED_DAILY_NOT_ORIGINAL_VINTAGE',
-                            latest_label=eligible[-1]['ts'],source=series['source'])
+        lineage[field]=dict(status=seen['status'],latest_label=seen['latest_label'],source=series['source'])
     for field,series in MACRO_DATA['argentina'].items():
         eligible=[r for r in series['points'] if r.get('fecha','9999')<NOW.astimezone(ART).date().isoformat()]
         if eligible:
