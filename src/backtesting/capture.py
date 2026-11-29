@@ -10,6 +10,7 @@ from urllib.parse import quote
 import asyncpg
 import requests
 
+from src.backtesting.parity import START_SNAPSHOT_MAX_AGE_DAYS
 from src.backtesting.spec import ART
 
 
@@ -67,7 +68,7 @@ async def capture_observation(conn, writer, name, sql, args, limit):
     return count
 
 
-async def capture_database(dsn: str, spec: dict, dest: Path):
+async def capture_database(dsn: str, spec: dict, dest: Path, owner: int | None = None):
     start = datetime.fromisoformat(spec['start']).replace(tzinfo=ART)
     end = datetime.fromisoformat(spec['asof'])
     dest.mkdir(parents=True, exist_ok=True)
@@ -112,8 +113,24 @@ async def capture_database(dsn: str, spec: dict, dest: Path):
             await collect('issuer_events', '''SELECT * FROM issuer_event_observations
                 WHERE event_date >= $1 AND event_date <= $2 ORDER BY ticker,event_date,id''',
                 [(start-timedelta(days=1)).date(),(end+timedelta(days=30)).date()],10000)
+            if spec.get('startup') == 'cartera':
+                first_cut = datetime.fromisoformat(spec['cutoffs'][0])
+                await collect('start_portfolio', '''SELECT s.snapshot_id,s.scraped_at,s.cash_ars::float8 AS cash,
+                    s.total_value_ars::float8 AS total,
+                    COALESCE((SELECT jsonb_agg(jsonb_build_object('ticker',p.ticker,'asset_type',p.asset_type,
+                        'currency',p.currency,'quantity',p.quantity::float8,'market_value',p.market_value::float8)
+                        ORDER BY p.ticker) FROM positions p WHERE p.snapshot_id=s.snapshot_id AND p.quantity>0),
+                        '[]'::jsonb)::text AS positions
+                    FROM portfolio_snapshots s
+                    WHERE s.scraped_at <= $1 AND s.scraped_at >= $2
+                      AND ($3::bigint IS NULL OR s.owner_chat_id IS NULL OR s.owner_chat_id = $3)
+                    ORDER BY s.scraped_at DESC LIMIT 1''',
+                    [first_cut, first_cut - timedelta(days=START_SNAPSHOT_MAX_AGE_DAYS), owner], 1)
         if not counts['daily_candles'] or not counts['intraday_points']:
             raise ValueError('No hay velas o cotizaciones históricas para ese período.')
+        if spec.get('startup') == 'cartera' and not counts.get('start_portfolio'):
+            raise ValueError('arranque=cartera: no hay snapshot de cartera en los '
+                             f'{START_SNAPSHOT_MAX_AGE_DAYS} días previos al primer corte.')
         writer.write('],"captured_at":')
         writer.value(datetime.now(timezone.utc).isoformat())
         writer.write('}')
@@ -166,9 +183,10 @@ if __name__ == '__main__':
     import os
     import sys
     root=Path(sys.argv[1])
-    spec=json.loads((root/'job.json').read_text())['spec']
+    job=json.loads((root/'job.json').read_text())
+    spec=job['spec']
     try:
-        counts=asyncio.run(capture_database(os.environ['DATABASE_URL'],spec,root/'input'))
+        counts=asyncio.run(capture_database(os.environ['DATABASE_URL'],spec,root/'input',owner=job.get('owner')))
         capture_macro(spec,root/'input')
         print(json.dumps(dict(status='CAPTURED',rows=counts)),flush=True)
     except Exception as exc:

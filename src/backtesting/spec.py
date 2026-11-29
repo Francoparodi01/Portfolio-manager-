@@ -152,15 +152,15 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
     if not 0 <= fee <= 5 or not 0 <= slip <= 5:
         raise ValueError('Comisión y deslizamiento se expresan en %, de 0 a 5 por lado.')
     mode = options.get('arranque', 'nativo').lower()
-    if mode not in ('radar', 'nativo'):
-        raise ValueError('Arranque: radar o nativo.')
+    if mode not in ('radar', 'nativo', 'cartera'):
+        raise ValueError('Arranque: cartera, nativo o radar.')
     result = prepare_spec(dict(schema='backtest-v1', command='/analisis_full', start=start.isoformat(), end=end.isoformat(),
                 sessions=[d.isoformat() for d in days], hours=[h.strftime('%H:%M') for h in hours],
                 cutoffs=[datetime.combine(d,h,ART).isoformat() for d in days for h in hours],
                 asof=datetime.combine(days[-1],time(17),ART).isoformat(), initial_cash=str(capital),
                 tickers=tickers, metrics=metrics, horizons=horizons, fee_rate=str(fee / 100),
                 slippage_rate=str(slip / 100), latency_seconds=60, startup=mode,
-                variant='PAPER_CASH_BRIDGE' if mode == 'radar' else 'NATIVE_FULL',
+                variant={'radar': 'PAPER_CASH_BRIDGE', 'cartera': 'PRODUCTION_PARITY'}.get(mode, 'NATIVE_FULL'),
                 methodology='CURRENT_FULL_ENGINE_ON_HISTORICAL_CAPTURE_V1'))
     supplied = {key:(options[key].upper() if key=='radar_buy_tiers' else int(options[key]))
                 for key in ROTATION_DEFAULTS if key in options}
@@ -177,7 +177,9 @@ def describe(spec: dict) -> str:
             f"Medir: {', '.join(spec['metrics'])}\n"
             f"Comisión {Decimal(spec['fee_rate'])*100}% + deslizamiento {Decimal(spec['slippage_rate'])*100}% por lado\n"
             f"Motor: /analisis_full · arranque: {spec['startup']}" +
-            ' (compras desde efectivo habilitadas solo en la simulación).' +
+            (' (paridad con producción: cartera real al primer corte, mismos flags, sin radar;'
+             ' el capital no se usa).' if spec['startup'] == 'cartera'
+             else ' (compras desde efectivo habilitadas solo en la simulación; no replica producción).') +
             ('\nFiltros del backtest: ' + ', '.join(
                 f'{key}={value}' for key,value in spec['rotation_overrides'].items()
             ) if spec.get('rotation_overrides') else ''))

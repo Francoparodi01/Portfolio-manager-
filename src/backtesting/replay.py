@@ -18,6 +18,7 @@ from collections import Counter
 from src.backtesting.ledger import Ledger, dt
 from src.backtesting.store import write
 from src.backtesting.bridge import install_cash_bridge, prepare_spec
+from src.backtesting.parity import clone_start_portfolio, is_parity, replay_engine_kwargs
 import pandas as pd
 from scripts import run_analysis as engine
 from src.analysis import macro, opportunity_screener as opportunity
@@ -44,6 +45,9 @@ for row in ROWS['corporate_full']:
     ROWS['corporate_effects'].append(dict(**i,effective_at=e['effective_at'],event_created_at=e['created_at'],
         event_updated_at=e['updated_at'],effect_created_at=i['created_at'],effect_updated_at=i['updated_at']))
 BOOK = Ledger(ROWS,TICKERS,SCHEDULE['initial_cash'],SCHEDULE['fee_rate'],SCHEDULE['slippage_rate'],SCHEDULE['latency_seconds'])
+PARITY = is_parity(SCHEDULE)
+ENGINE_KWARGS = replay_engine_kwargs(SCHEDULE)
+START_PORTFOLIO = clone_start_portfolio(BOOK, ROWS['start_portfolio'][0]) if PARITY else None
 ART = ZoneInfo('America/Argentina/Buenos_Aires')
 NOW = None
 TRACE = {}
@@ -175,7 +179,8 @@ class LocalDatabase:
 
 async def load_portfolio(*args,**kwargs):
     positions,nav,cash=BOOK.snapshot(NOW)
-    snap=dict(scraped_at=NOW,total_value_ars=nav,cash_ars=cash,positions=positions,source='SIMULATED_USER_CASH_SEQUENTIAL')
+    snap=dict(scraped_at=NOW,total_value_ars=nav,cash_ars=cash,positions=positions,
+              source='SIMULATED_FROM_REAL_SNAPSHOT' if PARITY else 'SIMULATED_USER_CASH_SEQUENTIAL')
     TRACE['input_positions']=clean(positions); TRACE['input_cash_ars']=cash; TRACE['input_nav_ars']=nav
     return positions,nav,cash,[],snap,None
 
@@ -304,12 +309,12 @@ async def run():
         NOW=dt(cutoff).astimezone(timezone.utc)
         TRACE=dict(cutoff_art=cutoff,scenario=SCHEDULE['variant'],engine_variant=label,
             call_counts={k:0 for k in ['run_optimizer','derive_decision_intents','reconcile_funding','run_opportunity_analysis']},main_started=True,
-            optional_events_status='LIMITED_RECONSTRUCTION_NATIVE_FALLBACKS',local_db_connect_calls=0)
+            optional_events_status='LIMITED_RECONSTRUCTION_NATIVE_FALLBACKS',local_db_connect_calls=0,
+            engine_kwargs=dict(ENGINE_KWARGS),start_portfolio=START_PORTFOLIO)
         error=None; stdout=io.StringIO()
         try:
             with contextlib.redirect_stdout(stdout):
-                result=await engine.main(tickers_override=[],period='1y',no_telegram=True,no_llm=True,
-                    no_sentiment=False,no_optimizer=False,skip_radar=False,no_persist=True,run_intent='exploratory')
+                result=await engine.main(**ENGINE_KWARGS)
             TRACE['main_completed']=True
             TRACE['main_return']=clean(result)
             plan=clean(result['execution_plan'])
@@ -372,7 +377,8 @@ async def forbid_write(*args,**kwargs):
 asyncpg.connect=forbid_write
 engine._save_execution_plan_events=forbid_write
 engine._persist_corporate_action_audit=forbid_write
-install_cash_bridge(engine)
+if not PARITY:
+    install_cash_bridge(engine)  # parity: production never opens positions from cash via the radar
 from src.backtesting.rotation import install_rotation_policy
 ROTATION_AUDIT = install_rotation_policy(engine, SCHEDULE, BOOK, lambda: NOW)
 try:

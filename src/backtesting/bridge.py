@@ -7,7 +7,14 @@ CASH_START_POLICY = 'ELIGIBLE_RADAR_V1'
 
 def prepare_spec(spec):
     """Version new runs, including requests queued by an older Telegram process."""
+    from src.backtesting.parity import PARITY_METHODOLOGY, PARITY_VARIANT, is_parity
+
     prepared = dict(spec)
+    if is_parity(prepared):
+        # Production parity: real portfolio start, production flags, no cash bridge.
+        prepared.update(cash_start_policy='DISABLED', variant=PARITY_VARIANT,
+                        methodology=PARITY_METHODOLOGY)
+        return prepared
     prepared.update(cash_start_policy=CASH_START_POLICY,
                     variant='FULL_CASH_START',
                     methodology='CURRENT_FULL_ENGINE_ON_HISTORICAL_CAPTURE_V2')

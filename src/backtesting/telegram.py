@@ -41,7 +41,8 @@ Por defecto: últimas 20 ruedas completas, $3 millones, universo automático, 11
 /backtest historial
 
 Se usa el motor actual con datos históricos disponibles. Puede mantener el efectivo; los faltantes se informan. No se envían órdenes al broker.
-El backtest permite compras desde efectivo cuando hay candidatos elegibles, conservando las guardas. No modifica /analisis_full operativo. arranque=nativo y arranque=radar se conservan por compatibilidad.'''
+arranque=cartera replica producción: parte de la cartera real del primer corte y corre /analisis_full con los mismos flags (sin radar). Es el que vale para A/B.
+arranque=nativo y arranque=radar parten de efectivo con compras del radar: no replican producción y se conservan por compatibilidad. No modifica /analisis_full operativo.'''
 
 
 def keyboard(job=None):
