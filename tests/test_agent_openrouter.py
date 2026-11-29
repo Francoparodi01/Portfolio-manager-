@@ -21,7 +21,7 @@ def provider_env(monkeypatch):
     for key in ('OPENROUTER_API_KEY', 'openrouter', 'QUANTIA_AGENT_MODEL',
                 'QUANTIA_LLM_ROUTER', 'QUANTIA_LLM_REASONING', 'QUANTIA_LLM_SYNTHESIS',
                 'QUANTIA_LLM_VERIFIER', 'QUANTIA_OPENROUTER_MAX_TOKENS',
-                'QUANTIA_OPENROUTER_REASONING_EFFORT'):
+                'QUANTIA_OPENROUTER_REASONING_EFFORT', 'QUANTIA_OLLAMA_THINK'):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv('openrouter', 'test-credential-only')
 
@@ -100,13 +100,27 @@ def test_no_key_sent_to_custom_endpoint():
         agent_base_url('openrouter','http://localhost:11434')
 
 
-def test_ollama_request_is_unchanged_and_has_no_auth():
+def test_ollama_request_disables_thinking_and_has_no_auth():
     def handle(request):
         assert request.url.path.endswith('/api/chat')
         assert 'authorization' not in request.headers
+        assert json.loads(request.content)=={**payload(),'think':False}
+        return httpx.Response(200,json={'message':{'content':'local'}})
+    assert call(handle,provider='ollama')=='local'
+
+
+def test_ollama_thinking_can_be_reenabled(monkeypatch):
+    monkeypatch.setenv('QUANTIA_OLLAMA_THINK','true')
+    def handle(request):
         assert json.loads(request.content)==payload()
         return httpx.Response(200,json={'message':{'content':'local'}})
     assert call(handle,provider='ollama')=='local'
+
+
+def test_ollama_truncation_is_reported():
+    body={'message':{'content':'{"kind":"tool","arguments":{"sql":"SELECT'},'done_reason':'length'}
+    with pytest.raises(AgentModelError,match='truncated at num_predict'):
+        call(lambda _:httpx.Response(200,json=body),provider='ollama')
 
 
 def test_all_roles_resolve_to_nemotron():
