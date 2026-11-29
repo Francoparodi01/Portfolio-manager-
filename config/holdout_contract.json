@@ -1,0 +1,46 @@
+{
+  "version": "holdout-contract-v1",
+  "registered_at": "2026-11-29T02:05:00+00:00",
+  "registered_by": "Franco, decisiones del 28/11/2026 (chat roadmap)",
+  "applies_to": "el primer freeze posterior a registered_at (previsto: freeze v4, 11/12/2026)",
+  "cohort": {
+    "scope": "bot_only",
+    "definition": "decision_log con source=execution_plan y status=EXECUTED, decided_at >= frozen_at del freeze vigente",
+    "requires_freeze_ok": true
+  },
+  "primary": {
+    "metric": "net_excess",
+    "definition": "outcome direccional neto de costos menos el retorno del benchmark en la misma ventana; en ventas el benchmark se suma (signo invertido)",
+    "horizon": "5d",
+    "benchmark": "SPY CEDEAR ARS",
+    "cost_bps": 75
+  },
+  "sensitivity": {
+    "cost_bps": 100
+  },
+  "inference": {
+    "method": "bootstrap por bloques de fecha de decision (audit_inference.mean_interval, politica por defecto)",
+    "confidence_level": 0.95,
+    "independence": "las decisiones del mismo dia forman un bloque; los bloques respetan el solapamiento del horizonte"
+  },
+  "decision_rule": {
+    "min_n": 40,
+    "min_dates": 20,
+    "sample": "las primeras k decisiones posteriores al freeze, en orden cronologico, con el menor k que alcanza min_n en min_dates fechas; las posteriores no cambian el veredicto",
+    "approve": "limite inferior del IC95 > 0",
+    "reject": "limite superior del IC95 < 0",
+    "otherwise": "NO_CONCLUYENTE"
+  },
+  "display": {
+    "partial_results": "visibles antes de la meta, con la etiqueta 'en curso: no evaluable'"
+  },
+  "secondary": [
+    "net_ev_5d",
+    "win_rate_5d",
+    "sensitivity_100bps"
+  ],
+  "notes": [
+    "Si las senales pasan a USD en v4, la metrica y el benchmark se re-registran (nueva version) antes del freeze.",
+    "Cambiar este archivo despues del freeze invalida el preregistro: la version y el sha256 se muestran en /viability."
+  ]
+}

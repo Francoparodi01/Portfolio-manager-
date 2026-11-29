@@ -18,6 +18,7 @@ import asyncpg
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.analysis.plan_follow_attribution import sync_plan_execution_attributions  # noqa: E402
+from src.analysis.holdout_contract import load_contract  # noqa: E402
 from src.analysis.rules_freeze import (  # noqa: E402
     check_manifest,
     freeze_note as freeze_note_for,
@@ -49,11 +50,13 @@ async def main() -> None:
     finally:
         await conn.close()
 
-    frozen_since = freeze_note = None
+    frozen_since = freeze_note = freeze_ok = None
     manifest = load_manifest()
     if manifest is not None:
         frozen_since = manifest.get("frozen_at")
-        freeze_note = freeze_note_for(check_manifest(manifest))
+        freeze_check = check_manifest(manifest)
+        freeze_note = freeze_note_for(freeze_check)
+        freeze_ok = freeze_check["status"] == "FROZEN_OK"
 
     report = await run_unified_audit(
         ViabilityAuditConfig(
@@ -64,6 +67,8 @@ async def main() -> None:
             benchmark_ticker=None if args.benchmark.lower() == "none" else args.benchmark.upper(),
             frozen_since=frozen_since,
             freeze_note=freeze_note,
+            holdout_contract=load_contract(),
+            freeze_ok=freeze_ok,
         )
     )
     text = render_unified_audit(report)

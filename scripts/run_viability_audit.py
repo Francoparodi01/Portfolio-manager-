@@ -28,6 +28,7 @@ from src.analysis.viability_audit import (  # noqa: E402
     render_viability_audit,
     run_viability_audit,
 )
+from src.analysis.holdout_contract import load_contract  # noqa: E402
 from src.analysis.rules_freeze import (  # noqa: E402
     check_manifest,
     freeze_note as freeze_note_for,
@@ -68,11 +69,13 @@ async def main() -> None:
     finally:
         await conn.close()
 
-    frozen_since, freeze_note = args.frozen_since, None
+    frozen_since, freeze_note, freeze_ok = args.frozen_since, None, None
     manifest = load_manifest()
     if manifest is not None:
         frozen_since = frozen_since or manifest.get("frozen_at")
-        freeze_note = freeze_note_for(check_manifest(manifest))
+        freeze_check = check_manifest(manifest)
+        freeze_note = freeze_note_for(freeze_check)
+        freeze_ok = freeze_check["status"] == "FROZEN_OK"
 
     report = await run_viability_audit(
         ViabilityAuditConfig(
@@ -84,6 +87,8 @@ async def main() -> None:
             benchmark_ticker=None if args.benchmark.lower() == "none" else args.benchmark.upper(),
             frozen_since=frozen_since,
             freeze_note=freeze_note,
+            holdout_contract=load_contract(),
+            freeze_ok=freeze_ok,
         )
     )
     text = render_viability_audit(report)

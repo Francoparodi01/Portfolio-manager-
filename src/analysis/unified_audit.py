@@ -41,6 +41,7 @@ from src.analysis.viability_audit import (
     _scope_mask,
     load_benchmark_candles,
     load_viability_decision_log,
+    render_holdout_lines,
     run_viability_audit_sync,
 )
 
@@ -419,6 +420,7 @@ def render_unified_audit(report: UnifiedAuditReport) -> str:
             f"🧊 Prospectivo desde {escape(str(v.frozen_since)[:10])}: n{p5.n if p5 else 0}/{v.prospective_target}"
             + (f" · EV {_pct(p5.net_ev)}{_range(p5.net_ev_interval, _pct)}" if p5 and p5.n else "")
         )
+        lines += render_holdout_lines(v.holdout)
 
     lines += ["", "<b>2 · Cohortes · 5D neto</b>", "<i>Planes, bloqueadas y radar: 1 por ticker+lado+día.</i>"]
     for cohort in report.cohorts:
