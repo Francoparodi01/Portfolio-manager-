@@ -1326,22 +1326,12 @@ async def run_update_outcomes() -> None:
             await safe_cycle(await db.get_pool())
         except Exception:
             logger.error('qeef_outcome_boundary_failed')
-        if RADAR_DISCOVERY_LEDGER_ENABLED:
-            try:
-                from src.analysis.radar_discovery import RadarDiscoveryStore
+        # HOLD audit + Radar Discovery + Setup events/outcomes, same list as the script.
+        from src.analysis.outcome_resolvers import resolve_auxiliary_outcomes
 
-                pool = await db.get_pool()
-                discovery_updated = await RadarDiscoveryStore(pool).resolve_pending_outcomes(db)
-                logger.info(
-                    "radar_discovery_outcomes: %s observaciones actualizadas",
-                    discovery_updated,
-                )
-            except Exception as discovery_exc:
-                logger.error(
-                    "radar_discovery_outcomes fallo sin afectar decision_log: %s",
-                    discovery_exc,
-                    exc_info=True,
-                )
+        await resolve_auxiliary_outcomes(
+            db, lookback_days=180, discovery=RADAR_DISCOVERY_LEDGER_ENABLED,
+        )
     except Exception as e:
         logger.error("update_outcomes falló: %s", e, exc_info=True)
     finally:
