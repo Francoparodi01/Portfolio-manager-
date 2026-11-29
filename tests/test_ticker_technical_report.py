@@ -1,16 +1,30 @@
 from datetime import datetime, timezone
+from dataclasses import asdict
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+import numpy as np
 import pandas as pd
 
 from src.analysis.ticker_technical_report import (
     TickerDecisionContext,
     TickerPositionContext,
     TickerTechnicalReport,
+    _chart_identity_label,
+    _chart_source_label,
+    _follow_up_sentence,
+    _frame_stats,
+    _horizon_lines,
     _level_label_layout,
     _log_volume_quality,
+    _macd_label,
     _moving_average_series,
     _style_moving_average_lines,
     _sma_legend_label,
+    _render_momentum_chart,
+    _render_price_volume_chart,
     build_ticker_technical_report,
     normalize_ticker,
     render_ticker_technical_chart,
@@ -116,6 +130,11 @@ def test_ticker_report_renders_context_and_valid_telegram_html():
     assert "Datos del análisis" in text
     assert "Contexto cartera" in text
     assert "Última decisión registrada" in text
+    assert text.index("Resultado:") < text.index("Precio:")
+    assert text.index("Qué cambiaría la visión") < text.index("<b>Detalle técnico</b>")
+    assert text.index("Contexto cartera") < text.index("<b>Detalle técnico</b>")
+    assert text.index("<b>Detalle técnico</b>") < text.index("Score técnico interno")
+    assert text.index("<b>Detalle técnico</b>") < text.index("Experimento técnico v2")
     assert "Modo: <b>read-only</b>" in text
     assert "Fecha: <b>2026-07-25 12:00 ART</b>" in text
     assert "Confianza argumentada" not in text
@@ -206,6 +225,42 @@ def test_ticker_report_labels_manual_execution_as_human_without_linked_plan():
     assert "score +0.000" in text
     valid, errors = validate_telegram_html(text)
     assert valid, errors
+
+
+def test_ticker_report_names_recovery_reference_when_price_is_above_moving_averages():
+    frame = _frame()
+    frame.loc[frame.index[-20:], "High"] += 20.0
+    report = build_ticker_technical_report("AAL", frame)
+    stats = _frame_stats(frame)
+
+    assert all(stats["last"] > stats[f"sma_{period}"] for period in (20, 50, 200))
+    assert stats["resistance_low"] > stats["last"]
+    text = render_ticker_telegram_report(report)
+    recovery = text.split("Recuperación: <b>", 1)[1].split("</b>", 1)[0]
+    assert f"supera la referencia de recuperación {recovery}" in text
+    assert "recupera las medias" not in text
+    assert "recupera medias" not in text
+    assert f"referencia de recuperación {recovery}" in _follow_up_sentence(report, stats)
+    valid, errors = validate_telegram_html(text)
+    assert valid, errors
+
+
+def test_ticker_report_distinguishes_positive_macd_line_from_negative_histogram():
+    stats = {
+        "ema_12": 11230.0,
+        "ema_26": 11180.0,
+        "macd_hist": -5.0,
+        "macd_hist_prev": -10.0,
+        "rsi_14": 53.9,
+    }
+
+    short_horizon = _horizon_lines(stats)[-1]
+
+    assert "EMA12 &gt; EMA26" in short_horizon
+    assert "MACD línea positiva | histograma negativo, mejorando" in short_horizon
+    assert "<b>Mixto</b>" in short_horizon
+    assert "MACD negativo" not in short_horizon
+    assert _macd_label({}) == "línea N/A | histograma N/A"
 
 
 def test_ticker_report_chart_writes_png(tmp_path):
@@ -317,3 +372,88 @@ def test_normalize_ticker_rejects_empty_input():
         assert "ticker vacio" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+
+def _chart_report(rows=320):
+    x = np.arange(rows)
+    close = 10000 + x * 4 + 600 * np.sin(x / 15)
+    frame = pd.DataFrame({
+        "Open": close - 25, "High": close + 100, "Low": close - 90,
+        "Close": close, "Volume": 2000 + (x % 20) * 100,
+    }, index=pd.bdate_range("2025-09-08", periods=rows, tz="UTC"))
+    frame.attrs.update({
+        "series_identity": {"interval": "1d"},
+        "candle_sources": ("TRADINGVIEW_BYMA", "internal_snapshot"),
+        "candle_source_counts": {"TRADINGVIEW_BYMA": rows - 2, "internal_snapshot": 2},
+        "has_reconstructed_candles": True,
+    })
+    return build_ticker_technical_report("DEMO", frame, asset_type="CEDEAR", currency="ARS")
+
+
+def test_renderers_crop_after_indicator_calculation_without_changing_report(monkeypatch, tmp_path):
+    report = _chart_report()
+    original_frame = report.frame.copy(deep=True)
+    original_signal = asdict(report.signal)
+    figures = []
+    monkeypatch.setattr(Figure, "savefig", lambda self, *args, **kwargs: figures.append(self))
+    _render_price_volume_chart(report, tmp_path / "price.png")
+    _render_momentum_chart(report, tmp_path / "momentum.png")
+    price, momentum = figures
+    price_axis = price.axes[0]
+    sma200 = next(line for line in price_axis.lines if line.get_label() == "SMA200")
+    expected_sma = report.frame.Close.rolling(200).mean().tail(120)
+    np.testing.assert_allclose(sma200.get_ydata(), expected_sma)
+    assert len(sma200.get_ydata()) == 120
+    assert np.isfinite(sma200.get_ydata()).all()
+
+    close = report.frame.Close
+    expected_macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+    expected_signal = expected_macd.ewm(span=9, adjust=False).mean()
+    actual_macd = next(line for line in momentum.axes[1].lines if line.get_label().startswith("MACD "))
+    np.testing.assert_allclose(actual_macd.get_ydata(), expected_macd.tail(120))
+    np.testing.assert_allclose([bar.get_height() for bar in momentum.axes[1].patches], (expected_macd - expected_signal).tail(120))
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    expected_rsi = 100 - 100 / (1 + gain / (loss + 1e-9))
+    np.testing.assert_allclose(momentum.axes[0].lines[0].get_ydata(), expected_rsi.tail(120))
+    assert price_axis.get_xlim() == momentum.axes[1].get_xlim()
+    np.testing.assert_array_equal(price_axis.get_xticks(), momentum.axes[1].get_xticks())
+    assert price.axes[2].get_xticklabels()[-1].get_text() == report.frame.index[-1].strftime("%d/%m/%y")
+    legend = [text.get_text() for text in price_axis.get_legend().get_texts()]
+    exact_sma = f"{expected_sma.iloc[-1]:,.0f}".replace(",", ".")
+    assert f"SMA200 ${exact_sma}" in legend
+    annotations = [text for text in price_axis.texts if text.get_text().startswith(("Último", "Soporte", "Recuperación"))]
+    assert len(annotations) == 4
+    assert all(text.xy[0] == 1.0 and text.get_position()[0] > 1.0 for text in annotations)
+    assert any(text.get_text().startswith("Soporte inmediato\n$") for text in annotations)
+    assert all(not text.get_parse_math() for text in annotations)
+    pd.testing.assert_frame_equal(report.frame, original_frame)
+    assert asdict(report.signal) == original_signal
+    plt.close("all")
+
+
+def test_short_history_keeps_unavailable_sma_absent(monkeypatch, tmp_path):
+    report = _chart_report(80)
+    figures = []
+    monkeypatch.setattr(Figure, "savefig", lambda self, *args, **kwargs: figures.append(self))
+    _render_price_volume_chart(report, tmp_path / "short.png")
+    labels = [line.get_label() for line in figures[0].axes[0].lines]
+    assert "SMA200" not in labels
+    assert "SMA50" in labels
+    plt.close("all")
+
+
+def test_chart_metadata_distinguishes_full_history_sources_and_unknown_identity():
+    report = _chart_report(260)
+    assert _chart_identity_label(report) == "DEMO · CEDEAR · ARS · Diario"
+    assert _chart_source_label(report) == "Historia: 260 velas · 258 TradingView BYMA + 2 reconstruidas"
+    report.asset_type = report.currency = None
+    report.frame.attrs.pop("series_identity")
+    assert _chart_identity_label(report) == "DEMO"
+    report.data_source = "yfinance"
+    report.currency = "USD"
+    report.signal.candle_source_counts = {"yfinance": 260}
+    assert _chart_identity_label(report) == "DEMO · USD · Diario"
+    assert "yfinance" in _chart_source_label(report)
+    assert "oficial" not in _chart_source_label(report)
