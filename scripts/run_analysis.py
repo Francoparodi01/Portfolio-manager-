@@ -72,6 +72,7 @@ from src.analysis.execution_planner import (
     OrderIntent,
     OrderSide,
     MIN_TRADE_ARS,
+    mark_plan_not_operable,
 )
 from src.analysis.corporate_actions import (
     CorporateActionEffect,
@@ -283,6 +284,31 @@ def _portfolio_snapshot_stale_reason(
         )
 
     return None
+
+
+def _portfolio_refresh_block_reason(
+    portfolio_refresh_failed: str | None,
+    now: datetime | None = None,
+) -> str | None:
+    """Lote v4 (candidato 6): refresh de cartera fallido en rueda → plan no operable.
+
+    Fuera de rueda los precios no cambian y el plan no se ejecuta, así que no aplica."""
+    detail = " ".join(str(portfolio_refresh_failed or "").split())[:200]
+    if not detail:
+        return None
+    current = now or datetime.now(ART_TZ)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=ART_TZ)
+    if not is_regular_market_session(current.astimezone(ART_TZ)):
+        return None
+    return f"la cartera no se pudo refrescar antes del análisis ({detail})"
+
+
+def _render_not_operable_plan(plan) -> list[str]:
+    reason = getattr(plan, "not_operable_reason", None)
+    if not reason:
+        return []
+    return [f"⛔ <b>Plan no operable</b>: {escape(str(reason))}. No operar con este plan."]
 
 
 def _render_manual_event_position_exposure(
@@ -1099,6 +1125,7 @@ def plan_macro_payload(macro_snap, macro_regime, execution_plan, rebalance_repor
             "macro_snapshot": snapshot,
             "macro_regime": regime,
             "plan_gate": str(getattr(execution_plan, "gate", "UNKNOWN") or "UNKNOWN"),
+            "plan_not_operable_reason": getattr(execution_plan, "not_operable_reason", None),
             "risk_gate_state": getattr(rebalance_report, "risk_gate_state", None),
             "risk_gate_reason": getattr(rebalance_report, "risk_gate_reason", None),
             "optimizer_method": getattr(optimization, "method", None),
@@ -2533,6 +2560,7 @@ def _render_compact_report(
     context_lines = _render_analysis_data_context(portfolio_snapshot, latest_broker_movement)
     if context_lines:
         lines.extend(context_lines)
+    lines.extend(_render_not_operable_plan(plan))
     event_lines = render_manual_market_events_html(
         manual_market_events or [],
         compact=True,
@@ -2760,6 +2788,7 @@ def render_report(
         f"Cash libre: <b>{_money_ars(cash_ars)}</b>"
     )
     h.extend(_render_analysis_data_context(portfolio_snapshot, latest_broker_movement))
+    h.extend(_render_not_operable_plan(plan))
     h.append("")
     h.extend(_render_cash_currency_block(total_ars, cash_ars, positions, macro_snap))
     event_lines = render_manual_market_events_html(manual_market_events or [])
@@ -3763,6 +3792,7 @@ async def main(
     agent_json:       bool = False,
     analysis_run_id_override: str | None = None,
     allow_off_market_formal_plan_for_audit: bool = False,
+    portfolio_refresh_failed: str | None = None,
 ):
     if agent_json and not (no_persist and no_telegram and no_llm):
         raise ValueError("--agent-json requires --no-persist --no-telegram --no-llm")
@@ -4423,6 +4453,10 @@ async def main(
         positions=positions,
         cash_ars=cash_ars,
     )
+    refresh_block_reason = _portfolio_refresh_block_reason(portfolio_refresh_failed)
+    if refresh_block_reason and execution_plan is not None:
+        logger.error("Plan no operable: %s", refresh_block_reason)
+        execution_plan = mark_plan_not_operable(execution_plan, refresh_block_reason)
 
     if no_persist:
         logger.info("Paso 9.5: omitido por --no-persist; no se guarda decision_log")
@@ -4564,6 +4598,12 @@ if __name__ == "__main__":
     )
     p.add_argument("--owner-chat-id", type=int, default=None)
     p.add_argument(
+        "--portfolio-refresh-failed",
+        default=None,
+        metavar="MOTIVO",
+        help="El refresh de cartera previo falló: en rueda el plan queda registrado como no operable",
+    )
+    p.add_argument(
         "--run-intent",
         choices=["formal_plan", "exploratory"],
         default="formal_plan",
@@ -4583,4 +4623,5 @@ if __name__ == "__main__":
         owner_chat_id    = args.owner_chat_id,
         run_intent       = args.run_intent,
         agent_json       = args.agent_json,
+        portfolio_refresh_failed = args.portfolio_refresh_failed,
     ))
