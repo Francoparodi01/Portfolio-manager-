@@ -1563,6 +1563,7 @@ async def run_daily_analysis(*, formal: bool = False, notify: bool = True) -> No
     if not owner_chat_id.isdigit() or int(owner_chat_id) <= 0:
         logger.error("daily_analysis omitido: owner_chat_id requerido")
         return
+    refresh_failed: str | None = None
     if formal:
         if not _is_market_window(_now_art()):
             logger.info("analysis_full measurement omitido: fuera de rueda")
@@ -1594,12 +1595,15 @@ async def run_daily_analysis(*, formal: bool = False, notify: bool = True) -> No
                 )
                 return
             logger.warning("analysis_full: refresh no disponible; uso snapshot de hace %.1f h", age_hours)
+            refresh_failed = str(refresh.get("error") or "refresh_failed")
             notifier.send_raw(
                 f"⚠️ <b>Análisis de las {_now_art():%H:%M}</b>: Cocos no respondió. "
-                f"Corre igual con la cartera de hace {age_hours:.1f} h y precios de mercado actuales."
+                f"Corre igual con la cartera de hace {age_hours:.1f} h y precios de mercado actuales; "
+                "el plan queda registrado como no operable."
             )
     cmd = [sys.executable, *full_analysis_args(
         int(owner_chat_id), persist=formal, notify=notify,
+        portfolio_refresh_failed=refresh_failed,
     )]
     logger.info("daily_analysis iniciando: %s", " ".join(cmd))
     try:

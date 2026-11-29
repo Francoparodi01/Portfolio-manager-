@@ -705,19 +705,36 @@ async def sync_operational_state(
     force: bool = False,
     bypass_cooldown: bool = False,
 ) -> str:
+    note, _error = await sync_operational_state_result(
+        full=full,
+        owner_chat_id=owner_chat_id,
+        force=force,
+        bypass_cooldown=bypass_cooldown,
+    )
+    return note
+
+
+async def sync_operational_state_result(
+    *,
+    full: bool = False,
+    owner_chat_id: int | None = None,
+    force: bool = False,
+    bypass_cooldown: bool = False,
+) -> tuple[str, str | None]:
+    """Igual que sync_operational_state, pero también devuelve el error del refresh (None si anduvo)."""
     if not force and not full and await _has_recent_operational_sync(owner_chat_id):
         logger.info(
             "[BOT][SYNC] cache hit owner_chat_id=%s ttl=%ss",
             owner_chat_id,
             OPERATIONAL_SYNC_TTL_SECONDS,
         )
-        return ""
+        return "", None
 
     if request_portfolio_refresh is None:
         return (
             "<b>Advertencia:</b> el canal de refresco persistente no está disponible. "
             "Muestro la lectura con la DB disponible.\n\n"
-        )
+        ), "refresh_channel_unavailable"
 
     started = time.perf_counter()
     try:
@@ -741,7 +758,7 @@ async def sync_operational_state(
             elapsed,
             result.get("snapshot_id"),
         )
-        return ""
+        return "", None
     error = str(result.get("error") or "refresh_channel_failed")
     retry_after = int(result.get("retry_after_seconds") or 0)
     if error == "cocos_access_blocked":
@@ -764,7 +781,7 @@ async def sync_operational_state(
         "<b>Advertencia:</b> la sesión persistente no pudo refrescar Cocos antes del reporte. "
         "Muestro la lectura con la DB disponible.\n"
         f"{html_text(detail)}\n\n"
-    )
+    ), error
 
 
 def main_keyboard() -> InlineKeyboardMarkup:
@@ -1285,9 +1302,9 @@ async def action_analysis_test(context: ContextTypes.DEFAULT_TYPE, chat_id: int)
 
 
 async def action_analysis_full(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
-    sync_note = await sync_operational_state(full=True, owner_chat_id=chat_id)
+    sync_note, refresh_error = await sync_operational_state_result(full=True, owner_chat_id=chat_id)
     report = await run_first_existing_script(
-        [full_analysis_args(chat_id)],
+        [full_analysis_args(chat_id, portfolio_refresh_failed=refresh_error)],
         timeout=900,
     )
     await _save_cached_report("analysis", chat_id, report)

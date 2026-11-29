@@ -68,7 +68,7 @@ class FullTelegramTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_refreshes_and_records_owner_scoped_plan(self):
         from scripts import telegram_bot as bot
-        with patch.object(bot, 'sync_operational_state', new_callable=AsyncMock, return_value='') as sync, \
+        with patch.object(bot, 'sync_operational_state_result', new_callable=AsyncMock, return_value=('', None)) as sync, \
              patch.object(bot, 'run_first_existing_script', new_callable=AsyncMock, return_value='full-report') as run, \
              patch.object(bot, '_load_cached_report', new_callable=AsyncMock) as load, \
              patch.object(bot, '_save_cached_report', new_callable=AsyncMock) as save, \
@@ -80,6 +80,19 @@ class FullTelegramTests(unittest.IsolatedAsyncioTestCase):
             load.assert_not_awaited()
             save.assert_awaited_once_with('analysis', 1234, 'full-report')
             send.assert_awaited_once_with(context, 1234, 'full-report')
+
+    async def test_full_with_failed_refresh_marks_plan_not_operable(self):
+        from scripts import telegram_bot as bot
+        with patch.object(bot, 'sync_operational_state_result', new_callable=AsyncMock,
+                          return_value=('aviso\n\n', 'cocos_access_blocked')), \
+             patch.object(bot, 'run_first_existing_script', new_callable=AsyncMock, return_value='full-report') as run, \
+             patch.object(bot, '_save_cached_report', new_callable=AsyncMock), \
+             patch.object(bot, 'send_text', new_callable=AsyncMock) as send:
+            context = object()
+            await bot.action_analysis_full(context, 1234)
+            args = run.call_args.args[0][0]
+            self.assertEqual(args[args.index('--portfolio-refresh-failed') + 1], 'cocos_access_blocked')
+            send.assert_awaited_once_with(context, 1234, 'aviso\n\nfull-report')
 
     async def test_full_is_visible_and_help_describes_measurement(self):
         from scripts import telegram_bot as bot
@@ -125,7 +138,9 @@ class FullSchedulerTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_refresh_with_recent_snapshot_still_measures(self):
         refresh, launch, save = await self.run_case(True, refresh_ok=False, snapshot_age_hours=2.0)
         self.assertEqual(refresh.await_count, 2)
-        self.assertEqual(list(launch.call_args.args)[1:], full_analysis_args(1234))
+        # v4: corre igual, pero el plan queda registrado como no operable.
+        self.assertEqual(list(launch.call_args.args)[1:],
+                         full_analysis_args(1234, portfolio_refresh_failed='refresh_failed'))
 
     async def test_closing_report_remains_exploratory_with_full_radar(self):
         refresh, launch, save = await self.run_case(False)
