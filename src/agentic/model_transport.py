@@ -37,6 +37,10 @@ def agent_base_url(provider: str, override: str | None = None) -> str:
             or os.getenv("OLLAMA_URL") or "http://host.docker.internal:11434").rstrip("/")
 
 
+def _ollama_think_enabled() -> bool:
+    return os.getenv("QUANTIA_OLLAMA_THINK", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
 async def chat_content(
     client: httpx.AsyncClient, *, provider: str, base_url: str, payload: dict[str, Any],
     max_output_tokens: int | None = None,
@@ -47,9 +51,17 @@ async def chat_content(
     Provider failures remain failures; there is no silent cross-model fallback.
     """
     if provider == "ollama":
-        response = await client.post(f"{base_url}/api/chat", json=payload)
+        body = dict(payload)
+        if not _ollama_think_enabled():
+            # Thinking models (qwen3.x) spend num_predict on hidden reasoning and come back
+            # empty or with the JSON cut mid-string; the controller only needs the object.
+            body.setdefault("think", False)
+        response = await client.post(f"{base_url}/api/chat", json=body)
         response.raise_for_status()
-        return str((response.json().get("message") or {}).get("content") or "")
+        data = response.json()
+        if data.get("done_reason") == "length":
+            raise AgentModelError("Ollama completion truncated at num_predict")
+        return str((data.get("message") or {}).get("content") or "")
     if provider != "openrouter":
         raise AgentModelError("Unsupported agent provider")
     agent_base_url(provider, base_url)
