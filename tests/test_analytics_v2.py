@@ -290,7 +290,17 @@ def test_currency_and_price_series_missing_fail_closed(inputs):
 
 
 def test_cli_build_report_validate_and_code_identity(tmp_path, inputs, monkeypatch, capsys):
+    import shutil
+    import subprocess
+    from pathlib import Path
     from src.analysis.analytics_v2 import cli
+    # The CLI is offline tooling and stamps the git commit; the isolated test
+    # container has neither git nor .git.
+    root = Path(cli.__file__).resolve().parents[3]
+    if shutil.which("git") is None or subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True
+    ).returncode != 0:
+        pytest.skip("requiere un checkout de git para la identidad de código")
     data, policy = inputs
     data = data.model_copy(update={"recommendations": data.recommendations[:1]})
     data_file, policy_file = tmp_path / "input.json", tmp_path / "policy.json"

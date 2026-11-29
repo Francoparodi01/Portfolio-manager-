@@ -19,7 +19,7 @@ def test_render_latest_meta_uses_latest_run_and_is_read_only(tmp_path):
         {
             "run_id": "old-run",
             "as_of": "2026-09-23T12:00:00+00:00",
-            "ticker": "OLD",
+            "ticker": "ZZOLD",
             "candidate_action": "BUY",
             "candidate_score": 0.20,
             "policy_name": "META-A",
@@ -66,7 +66,7 @@ def test_render_latest_meta_uses_latest_run_and_is_read_only(tmp_path):
     assert "A✅" in text
     assert "B✅" in text
     assert "C⏸(falta edge vs HOLD)" in text
-    assert "OLD" not in text
+    assert "ZZOLD" not in text  # "OLD" chocaba con "HOLD" del motivo de META-C
     assert "Capital effect: NO" in text
     assert "Vista read-only" in text
 

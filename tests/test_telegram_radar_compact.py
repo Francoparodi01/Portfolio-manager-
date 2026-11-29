@@ -73,14 +73,13 @@ Compra técnica V3: <b>A</b> · compra primaria · 20d · shadow
 
     compact = compact_radar_report(full_report, max_items=1)
 
-    assert "SHADOW DÉBIL" in compact
-    assert "Compra V3: <b>A</b>" in compact
-    assert "compra primaria" in compact
-    assert "no perseguir sin pullback/catalyst" in compact
-    assert "posible rebote alcista" in compact
-    assert "Última idea radar 01/07/2026" in compact
-    assert "5D +4.1%" in compact
-    assert "Esperar pullback" in compact
+    # Resumen simplificado (900cb77): el contexto shadow y la reversión quedan
+    # condensados en una línea cada uno.
+    assert "V3 <b>A</b> (compra primaria)" in compact
+    assert "Falta: confirmación shadow débil" in compact
+    assert "A favor: posible rebote técnico" in compact
+    assert "Próximo paso: Esperar pullback" in compact
+    # El desempeño de la idea anterior queda en /radar_full, no en el resumen.
 
 
 def test_legacy_radar_cache_is_rejected_until_it_contains_reversion():

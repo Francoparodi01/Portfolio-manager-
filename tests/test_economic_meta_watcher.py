@@ -92,14 +92,14 @@ async def test_watcher_captures_trade_and_hold_without_production_writes(tmp_pat
     summary = await watcher.run_once()
     assert summary.runs_seen == 1
     assert summary.candidates_seen == 2
-    assert summary.records_written == 6
+    assert summary.records_written == 8
     assert fake.closed is True
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in fake.statements)
 
     rows = EconomicMetaShadowStore(store_path).read_all()
-    assert len(rows) == 6
+    assert len(rows) == 8
     assert {row["ticker"] for row in rows} == {"NVDA", "AAPL"}
-    assert {row["policy_name"] for row in rows} == {"META-A", "META-B", "META-C"}
+    assert {row["policy_name"] for row in rows} == {"META-A", "META-B", "META-C", "META-D"}
 
     nvda = [row for row in rows if row["ticker"] == "NVDA"]
     assert {row["candidate_action"] for row in nvda} == {"SELL"}
@@ -132,9 +132,9 @@ async def test_watcher_is_idempotent_per_run_ticker_policy(tmp_path, monkeypatch
 
     first = await watcher.run_once()
     second = await watcher.run_once()
-    assert first.records_written == 6
+    assert first.records_written == 8
     assert second.records_written == 0
-    assert len(EconomicMetaShadowStore(store_path).read_all()) == 6
+    assert len(EconomicMetaShadowStore(store_path).read_all()) == 8
 
 
 def test_watcher_state_is_shadow_only_and_persistent(tmp_path):

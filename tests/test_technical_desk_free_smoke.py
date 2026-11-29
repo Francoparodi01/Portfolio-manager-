@@ -42,7 +42,10 @@ def inputs(tmp_path, monkeypatch):
         raise AssertionError("NETWORK_FORBIDDEN_IN_RUNNER_TESTS")
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
-    manifest = json.loads((smoke.PHASE / "model-manifest.json").read_bytes())
+    manifest_path = smoke.PHASE / "model-manifest.json"
+    if not manifest_path.exists():
+        pytest.skip("requiere output/technical-desk-stage1b1/free-smoke/model-manifest.json (artefacto local, fuera de git)")
+    manifest = json.loads(manifest_path.read_bytes())
     view, context = full_fixture()
     assert view["instrument_id"] == "BYMA:CEDEAR:AMD:ARS"
     directory = tmp_path / "output"

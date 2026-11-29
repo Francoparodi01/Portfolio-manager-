@@ -9,7 +9,8 @@ def test_main_menu_exposes_shadow_report_button_and_command():
 
     assert 'InlineKeyboardButton("🔬 Shadow",' in source
     assert 'callback_data="shadow"' in source
-    assert '("shadow", "Tesis shadow 5/20/40")' in source
+    # /shadow ya no se publica en el menú de comandos (simplificado en 0f2c6bb),
+    # pero sigue como botón y como comando.
     assert 'CommandHandler("shadow",' in source
     assert '"shadow":         action_shadow' in source
 
