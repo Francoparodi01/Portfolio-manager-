@@ -146,3 +146,6 @@ def test_migration_binds_views_to_the_role_and_self_checks():
     assert "current_setting" not in sql
     assert "AGENT_ROLE_CAN_READ_PUBLIC_DECISION_LOG" in sql and "AGENT_VIEW_LEAKS_OTHER_OWNERS" in sql
     assert sql.index("SET LOCAL ROLE quantia_agent_ro") < sql.index("COMMIT;")  # checks run before commit
+    # SECURITY DEFINER switches current_user to the owner: bound_owner() would always be NULL.
+    assert "SECURITY DEFINER" not in sql
+    assert "agent_scope.my_binding TO quantia_agent_ro" in sql
