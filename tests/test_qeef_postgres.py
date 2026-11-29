@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import uuid
@@ -20,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope='module')
 def disposable():
+    # Levanta un Postgres descartable con Docker. En el contenedor aislado de tests
+    # (sin Docker y con --network none) no hay cómo: se saltea en vez de dar ERROR.
+    if shutil.which('docker') is None:
+        pytest.skip('requiere Docker para un Postgres descartable')
     name = 'qeef-test-'+uuid.uuid4().hex[:12]
     subprocess.run(['docker', 'run', '-d', '--rm', '--name', name, '--label', 'quantia.qeef.disposable=true',
         '-p', '127.0.0.1::5432', '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', 'POSTGRES_DB=qeef_disposable',

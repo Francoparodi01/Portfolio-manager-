@@ -164,3 +164,6 @@ output/contextual-e2/
 !tests/test_historical_analysis_replay.py
 !tests/test_fund_shadow*.py
 tmp/historical-analysis-*/
+
+# Salidas locales de tools/ (logs de tests, scratch)
+tmp/
