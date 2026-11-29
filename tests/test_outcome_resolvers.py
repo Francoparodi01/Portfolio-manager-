@@ -90,3 +90,13 @@ def test_scheduler_and_script_use_the_shared_resolvers():
         source = (root / path).read_text(encoding="utf-8")
         assert "resolve_auxiliary_outcomes" in source, path
         assert "resolve_pending_setup_outcomes" not in source, path  # no private copy that can drift
+
+
+def test_setup_metadata_is_read_back_from_jsonb_text():
+    from src.analysis.radar_discovery import _jsonb_dict
+
+    assert _jsonb_dict('{"price_basis_as_of": "2026-11-27T19:00:00+00:00"}') == {
+        "price_basis_as_of": "2026-11-27T19:00:00+00:00"}
+    assert _jsonb_dict({"a": 1}) == {"a": 1}
+    assert _jsonb_dict(None) == {} and _jsonb_dict("") == {} and _jsonb_dict(b'{"b": 2}') == {"b": 2}
+    assert _jsonb_dict("[1, 2]") == {}

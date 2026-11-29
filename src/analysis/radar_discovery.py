@@ -238,6 +238,19 @@ CREATE INDEX IF NOT EXISTS idx_radar_setup_outcomes_horizon
 """
 
 
+def _jsonb_dict(value: Any) -> dict[str, Any]:
+    """JSONB as a dict: asyncpg without a json codec returns the column as text.
+
+    This module writes metadata with json.dumps, so reading it back needs json.loads;
+    dict(str) raised and left radar_setup_outcomes empty (scheduler, 29/11/2026).
+    """
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8")
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip() else {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
 @dataclass(frozen=True)
 class RadarDiscoveryObservation:
     ticker: str
@@ -1052,7 +1065,7 @@ class RadarDiscoveryStore:
             candles = await _candles(ticker, asset_type)
             if not candles:
                 continue
-            metadata = dict(row.get("metadata") or {})
+            metadata = _jsonb_dict(row.get("metadata"))
             basis_as_of = _coerce_datetime(
                 metadata.get("price_basis_as_of"),
                 fallback=row["event_ts"],
