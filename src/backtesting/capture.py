@@ -115,7 +115,8 @@ async def capture_database(dsn: str, spec: dict, dest: Path, owner: int | None =
                 [(start-timedelta(days=1)).date(),(end+timedelta(days=30)).date()],10000)
             if spec.get('startup') == 'cartera':
                 first_cut = datetime.fromisoformat(spec['cutoffs'][0])
-                await collect('start_portfolio', '''SELECT s.snapshot_id,s.scraped_at,s.cash_ars::float8 AS cash,
+                # capture_observation appends its own LIMIT: the "latest only" LIMIT 1 lives in a subquery.
+                await collect('start_portfolio', '''SELECT * FROM (SELECT s.snapshot_id,s.scraped_at,s.cash_ars::float8 AS cash,
                     s.total_value_ars::float8 AS total,
                     COALESCE((SELECT jsonb_agg(jsonb_build_object('ticker',p.ticker,'asset_type',p.asset_type,
                         'currency',p.currency,'quantity',p.quantity::float8,'market_value',p.market_value::float8)
@@ -124,7 +125,7 @@ async def capture_database(dsn: str, spec: dict, dest: Path, owner: int | None =
                     FROM portfolio_snapshots s
                     WHERE s.scraped_at <= $1 AND s.scraped_at >= $2
                       AND ($3::bigint IS NULL OR s.owner_chat_id IS NULL OR s.owner_chat_id = $3)
-                    ORDER BY s.scraped_at DESC LIMIT 1''',
+                    ORDER BY s.scraped_at DESC LIMIT 1) latest''',
                     [first_cut, first_cut - timedelta(days=START_SNAPSHOT_MAX_AGE_DAYS), owner], 1)
         if not counts['daily_candles'] or not counts['intraday_points']:
             raise ValueError('No hay velas o cotizaciones históricas para ese período.')

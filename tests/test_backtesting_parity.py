@@ -67,6 +67,11 @@ class Spec(unittest.TestCase):
         self.assertEqual(parse_spec('arranque=radar', NOW)['cash_start_policy'], 'ELIGIBLE_RADAR_V1')
         self.assertEqual(parse_spec('', NOW)['variant'], 'FULL_CASH_START')
 
+    def test_parity_description_does_not_show_an_unused_capital(self):
+        from src.backtesting.spec import describe
+        self.assertIn('Capital: cartera real al primer corte', describe(parse_spec('arranque=cartera', NOW)))
+        self.assertIn('Capital ARS', describe(parse_spec('', NOW)))
+
     def test_unknown_startup_is_rejected(self):
         with self.assertRaises(ValueError):
             parse_spec('arranque=otro', NOW)
@@ -124,6 +129,10 @@ class Capture(unittest.IsolatedAsyncioTestCase):
         result, conn = await self._run(self._market([{'snapshot_id': 1, 'positions': '[]'}]), 'cartera', owner=42)
         self.assertEqual(result['start_portfolio'], 1)
         sql, args, _ = next(c for c in conn.calls if 'FROM portfolio_snapshots' in c[0])
+        # The SQL that reaches Postgres: capture_observation appends LIMIT 2. A second
+        # top-level LIMIT was a syntax error in production (corrida 722d5553, 29/11).
+        self.assertTrue(sql.endswith(') latest LIMIT 2'), sql[-40:])
+        self.assertEqual(sql.count('LIMIT'), 2)
         first = datetime.fromisoformat('2026-07-01T11:00:00-03:00')
         self.assertEqual(args, (first, first - timedelta(days=parity.START_SNAPSHOT_MAX_AGE_DAYS), 42))
         self.assertIn('ORDER BY s.scraped_at DESC', sql)

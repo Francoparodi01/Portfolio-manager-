@@ -171,8 +171,10 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
 
 
 def describe(spec: dict) -> str:
+    capital = ('Capital: cartera real al primer corte' if spec.get('startup') == 'cartera'
+               else f"Capital ARS {Decimal(spec['initial_cash']):,.0f}")
     return (f"{spec['start']} a {spec['end']} · {len(spec['sessions'])} ruedas\n"
-            f"Capital ARS {Decimal(spec['initial_cash']):,.0f} · activos: {','.join(spec['tickers']) or 'automático'}\n"
+            f"{capital} · activos: {','.join(spec['tickers']) or 'automático'}\n"
             f"Cortes ART: {', '.join(spec['hours'])}\n"
             f"Medir: {', '.join(spec['metrics'])}\n"
             f"Comisión {Decimal(spec['fee_rate'])*100}% + deslizamiento {Decimal(spec['slippage_rate'])*100}% por lado\n"
