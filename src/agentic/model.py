@@ -309,4 +309,4 @@ class OllamaAgentModel:
                             ),
                         },
                     ]
-        raise AgentModelError(f"agent model failed: {last_error}")
+        raise AgentModelError(f"agent model failed: {type(last_error).__name__}: {last_error}")

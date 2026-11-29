@@ -242,7 +242,7 @@ class GroundedQuantiaAgentModel(OllamaAgentModel):
                     ]
         if force_final and _successful_tools(history):
             return evidence_decision(goal, history)
-        raise AgentModelError(f"grounded agent model failed: {last_error}")
+        raise AgentModelError(f"grounded agent model failed: {type(last_error).__name__}: {last_error}")
 
 
 __all__ = ["GroundedQuantiaAgentModel"]
