@@ -53,6 +53,8 @@ Common fields used by the agent:
 
 Use for exploratory decision history. Respect `source`, `metric_scope`, maturity and episode semantics before treating rows as independent recommendations.
 
+Rows mix the primary plan with audit copies (`metric_scope`: `primary`, `planner_audit`, `blocked_audit`, `debug`). To count or aggregate decisions, filter `is_primary_metric = true` (or `metric_scope = 'primary'`) or group by `metric_scope`; the SQL explorer rejects aggregates over `decision_log` or `position_hold_observations` that do neither.
+
 ### portfolio_snapshots
 Account state snapshots.
 

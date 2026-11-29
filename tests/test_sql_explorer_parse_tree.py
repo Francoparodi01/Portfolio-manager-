@@ -44,13 +44,37 @@ def test_quoted_allowlisted_name_resolves_to_the_scoped_cte():
 
 
 @pytest.mark.parametrize("sql", [
-    "SELECT decision, COUNT(*) AS n, AVG(outcome_20d) FROM decision_log GROUP BY decision",
+    "SELECT decision, COUNT(*) AS n, AVG(outcome_20d) FROM decision_log WHERE is_primary_metric GROUP BY decision",
     "SELECT ticker, pg_catalog.lower(ticker), date_trunc('day', decided_at) FROM decision_log",
     "SELECT ticker, ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY decided_at) FROM decision_log",
     "SELECT COALESCE(outcome_5d, 0), CASE WHEN outcome_5d > 0 THEN 1 ELSE 0 END FROM decision_log",
-    "SELECT d.ticker, COUNT(*) FROM decision_log d LEFT JOIN broker_fills b ON b.ticker = d.ticker GROUP BY d.ticker",
+    "SELECT d.ticker, COUNT(*) FROM decision_log d LEFT JOIN broker_fills b ON b.ticker = d.ticker "
+    "WHERE d.metric_scope = 'primary' GROUP BY d.ticker",
 ])
 def test_ordinary_analytics_still_pass(sql):
+    validate_exploratory_sql(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT date_trunc('month', decided_at), COUNT(*) FROM decision_log WHERE decision = 'SELL' GROUP BY 1",
+    "SELECT COUNT(*) FROM decision_log",
+    "SELECT AVG(outcome_5d) FROM position_hold_observations",
+    "SELECT d.ticker, COUNT(*) FROM decision_log d JOIN broker_fills b ON b.ticker = d.ticker GROUP BY d.ticker",
+])
+def test_aggregates_over_decisions_must_separate_metric_scope(sql):
+    with pytest.raises(ToolValidationError, match="metric_scope"):
+        validate_exploratory_sql(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT date_trunc('month', decided_at), COUNT(*) FROM decision_log WHERE decision = 'SELL' AND is_primary_metric = true GROUP BY 1",
+    "SELECT metric_scope, COUNT(*) FROM decision_log GROUP BY metric_scope",
+    "SELECT COUNT(*) FROM decision_log WHERE metric_scope = 'primary'",
+    "SELECT d.ticker, COUNT(*) FROM decision_log d JOIN broker_fills b ON b.ticker = d.ticker AND d.is_primary_metric GROUP BY d.ticker",
+    "SELECT ticker, decision, final_score FROM decision_log ORDER BY decided_at DESC",
+    "SELECT ticker, COUNT(*) FROM broker_fills GROUP BY ticker",
+])
+def test_scope_filtered_aggregates_and_row_reads_pass(sql):
     validate_exploratory_sql(sql)
 
 
