@@ -132,6 +132,7 @@ class AgentOrchestrator:
         call_counts: dict[str, int] = {}
         audit_persisted = False
         audit_complete = True
+        error_detail: str | None = None
 
         if self.require_audit and not self.store:
             raise RuntimeError("agent audit store is required but not configured")
@@ -296,9 +297,12 @@ class AgentOrchestrator:
         except Exception as exc:
             status = "FAILED"
             stop_reason = f"{type(exc).__name__}"
+            error_detail = _error_detail(exc)
             answer = (
                 "El loop agéntico se detuvo de forma segura antes de completar el objetivo. "
-                f"Motivo técnico: {type(exc).__name__}. Consultá la traza de auditoría."
+                f"Motivo técnico: {type(exc).__name__}"
+                + (f" ({error_detail})" if error_detail else "")
+                + ". Consultá la traza de auditoría."
             )
             if isinstance(exc, AgentModelError):
                 stop_reason = "model_error"
@@ -313,6 +317,7 @@ class AgentOrchestrator:
                         final_answer=answer,
                         finished_at=finished_at,
                         metadata_patch={"steps_used": len(steps),
+                                        "error_detail": error_detail,
                                         "objective_status": (steps[-1].decision.objective_status
                                                              if steps and steps[-1].decision.kind == "final" else "INSUFFICIENT"),
                                         "answer_origin": (steps[-1].decision.answer_origin
@@ -334,8 +339,17 @@ class AgentOrchestrator:
             started_at=started_at,
             finished_at=finished_at,
             audit_persisted=audit_persisted and audit_complete,
-            metadata=metadata or {},
+            metadata={**(metadata or {}), **({"error_detail": error_detail} if error_detail else {})},
         )
+
+
+def _error_detail(exc: BaseException) -> str | None:
+    """Model-side cause, kept for diagnosis. Only AgentModelError text is exposed:
+    transports build those messages without credentials, prompts or provider bodies."""
+    if not isinstance(exc, AgentModelError):
+        return None
+    text = " ".join(str(exc).split())
+    return text[:300] or None
 
 
 def default_max_steps() -> int:

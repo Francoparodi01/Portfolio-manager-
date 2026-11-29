@@ -58,6 +58,23 @@ def test_no_evidence_cannot_be_complete():
     assert "invented" not in result.answer
 
 
+def test_model_error_cause_is_reported():
+    result = asyncio.run(AgentOrchestrator(model=Model([AgentDecision("final", answer="invented")]),
+                        registry=registry(), require_audit=False).run(goal="test"))
+    assert result.metadata["error_detail"] == "no successful tool evidence; cannot substantiate a final answer"
+    assert "(no successful tool evidence" in result.answer
+
+
+def test_non_model_error_detail_is_not_exposed():
+    class Boom:
+        name = "fixture"
+        async def decide(self, **kwargs):
+            raise RuntimeError("postgresql://user:secret@db/quantia")
+    result = asyncio.run(AgentOrchestrator(model=Boom(), registry=registry(), require_audit=False).run(goal="test"))
+    assert result.status == "FAILED" and "error_detail" not in result.metadata
+    assert "secret" not in result.answer
+
+
 class Store:
     def __init__(self, failed_step=False):
         self.failed_step = failed_step
