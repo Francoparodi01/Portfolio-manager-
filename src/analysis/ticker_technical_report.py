@@ -21,6 +21,7 @@ from src.collector.cocos_history import candles_to_frame
 
 MIN_TECHNICAL_CANDLES = 60
 DEFAULT_CANDLE_LIMIT = 260
+CHART_VISIBLE_CANDLES = 120
 PRICE_LEVEL_LABEL_COLLISION_PCT = 0.15
 PRICE_LEVEL_LABEL_MIN_AXIS_GAP = 0.12
 PRICE_LEVEL_LABEL_MAX_AXIS_GAP = 0.16
@@ -203,16 +204,11 @@ def render_ticker_telegram_report(report: TickerTechnicalReport) -> str:
 
     lines = [
         f"<b>{escape(report.ticker)} - {escape(verdict_title)}</b>",
+        *result_lines[:1],
         escape(verdict_detail),
         "",
         f"Precio: <b>{_fmt_level(signal.price_usd)}</b>",
         f"Señal operativa: <b>{escape(operative_signal)}</b>",
-        f"Score técnico interno: <code>{signal.score_raw:+.2f}</code>",
-        f"Referencia interna: BUY ≥ <code>{TECHNICAL_BUY_THRESHOLD:+.1f}</code> | "
-        f"SELL ≤ <code>{TECHNICAL_SELL_THRESHOLD:+.1f}</code>",
-        "Lectura del score: <b>heurístico, sin calibración predictiva aprobada</b> "
-        "<i>(no es probabilidad ni retorno esperado)</i>",
-        f"{strength_label}: <b>{signal.strength:.0%}</b>",
     ]
 
     if warning_lines:
@@ -227,18 +223,26 @@ def render_ticker_telegram_report(report: TickerTechnicalReport) -> str:
         f"Escenario: {escape(scenario)}",
     ]
 
-    if thesis_lines:
-        lines += ["", "<b>Tesis</b>", *thesis_lines]
-    if technical_shadow_lines:
-        lines += ["", "<b>Experimento técnico v2</b>", *technical_shadow_lines]
-    if technical_buy_v3_lines:
-        lines += ["", "<b>Análisis de compra V3</b>", *technical_buy_v3_lines]
     if opinion_change_lines:
         lines += ["", "<b>Qué cambiaría la visión</b>", *opinion_change_lines]
+    if thesis_lines:
+        lines += ["", "<b>Tesis</b>", *thesis_lines]
     if risk_lines:
         lines += ["", "<b>Riesgos actuales</b>", *risk_lines]
+    if position_lines:
+        lines += ["", "<b>Contexto cartera</b>", *position_lines]
+    if decision_lines:
+        lines += ["", "<b>Última decisión registrada</b>", *decision_lines]
 
     lines += [
+        "",
+        "<b>Detalle técnico</b>",
+        f"Score técnico interno: <code>{signal.score_raw:+.2f}</code>",
+        f"Referencia interna: BUY ≥ <code>{TECHNICAL_BUY_THRESHOLD:+.1f}</code> | "
+        f"SELL ≤ <code>{TECHNICAL_SELL_THRESHOLD:+.1f}</code>",
+        "Lectura del score: <b>heurístico, sin calibración predictiva aprobada</b> "
+        "<i>(no es probabilidad ni retorno esperado)</i>",
+        f"{strength_label}: <b>{signal.strength:.0%}</b>",
         "",
         "<b>Datos del análisis</b>",
         *horizon_lines,
@@ -251,10 +255,10 @@ def render_ticker_telegram_report(report: TickerTechnicalReport) -> str:
         f"SMA200 {_fmt_level(stats.get('sma_200'))}",
     ]
 
-    if position_lines:
-        lines += ["", "<b>Contexto cartera</b>", *position_lines]
-    if decision_lines:
-        lines += ["", "<b>Última decisión registrada</b>", *decision_lines]
+    if technical_shadow_lines:
+        lines += ["", "<b>Experimento técnico v2</b>", *technical_shadow_lines]
+    if technical_buy_v3_lines:
+        lines += ["", "<b>Análisis de compra V3</b>", *technical_buy_v3_lines]
 
     source = _source_label(report.signal, report.data_source)
     lines += [
@@ -264,8 +268,6 @@ def render_ticker_telegram_report(report: TickerTechnicalReport) -> str:
         f"   Velas: <b>{report.candle_count}</b> | Hasta: <b>{escape(_fmt_dt(report.as_of))}</b>",
         "   Modo: <b>read-only</b> - no genera órdenes, no persiste decision_log y no cambia thresholds.",
     ]
-    if result_lines:
-        lines += ["", *result_lines]
     return "\n".join(lines)
 
 
@@ -364,7 +366,8 @@ def _render_price_volume_chart(report: TickerTechnicalReport, path: Path) -> Non
     from matplotlib.lines import Line2D
     from matplotlib.ticker import FuncFormatter
 
-    frame = _chart_frame(report.frame, limit=260)
+    history = _chart_frame(report.frame, limit=len(report.frame))
+    frame = history.tail(CHART_VISIBLE_CANDLES)
     if len(frame) < 2:
         raise ValueError(f"{report.ticker}: no hay datos suficientes para graficar")
 
@@ -389,7 +392,7 @@ def _render_price_volume_chart(report: TickerTechnicalReport, path: Path) -> Non
             label=label,
         )
         for period, label, color, width, linestyle in sma_specs
-        for series in [_moving_average_series(frame, period)]
+        for series in [_moving_average_series(history, period).reindex(frame.index)]
         if not series.dropna().empty
     ]
 
@@ -400,8 +403,7 @@ def _render_price_volume_chart(report: TickerTechnicalReport, path: Path) -> Non
         addplot=add_plots,
         volume=True,
         panel_ratios=(4.2, 1.15),
-        figratio=(16, 10),
-        figscale=1.18,
+        figsize=(12, 10),
         datetime_format="%d/%m/%y",
         xrotation=0,
         tight_layout=False,
@@ -410,40 +412,43 @@ def _render_price_volume_chart(report: TickerTechnicalReport, path: Path) -> Non
     )
     fig.set_dpi(155)
     fig.set_facecolor("#0b1117")
-    fig.subplots_adjust(left=0.08, right=0.955, top=0.775, bottom=0.095, hspace=0.08)
+    for i, ax in enumerate(axes):
+        ax.set_position([0.09, 0.28, 0.65, 0.50] if i < 2 else [0.09, 0.10, 0.65, 0.14])
     fig.suptitle(
-        f"{report.ticker} memo técnico",
+        _chart_identity_label(report),
         x=0.035,
         y=0.982,
         ha="left",
         color="#eef6fb",
-        fontsize=20,
+        fontsize=19,
         fontweight="bold",
     )
     fig.text(
         0.035,
         0.925,
-        f"{_verdict(report, stats)[0]} | score {report.signal.score_raw:+.2f}",
+        f"{_verdict(report, stats)[0]} · Último {_fmt_level(stats.get('last'))}",
         color=signal_color,
-        fontsize=12,
+        fontsize=14,
         fontweight="bold",
     )
     fig.text(
         0.035,
         0.895,
-        f"{len(frame)} velas | {_fmt_dt(frame.index[0])} a {_fmt_dt(frame.index[-1])} | {report.data_source}",
+        _chart_window_label(report, frame),
         color="#9fb0bd",
-        fontsize=9,
+        fontsize=10,
     )
+    fig.text(0.035, 0.862, _chart_source_label(report), color="#ffd166" if report.signal.has_reconstructed_candles else "#9fb0bd", fontsize=10)
 
     price_ax = axes[0]
     volume_ax = axes[2] if len(axes) > 2 else axes[-1]
+    _set_chart_dates(volume_ax, frame)
     for ax in (price_ax, volume_ax):
         _style_mpl_axis(ax)
     _style_moving_average_lines(price_ax, {label for _period, label, _color, _width, _linestyle in sma_specs})
     price_ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: _fmt_axis_money(value)))
     volume_ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _pos: _fmt_axis_volume(value)))
-    price_ax.set_ylabel("Precio", color="#9fb0bd")
+    price_ax.set_ylabel(f"Precio ({report.currency})" if report.currency else "Precio", color="#9fb0bd")
     volume_ax.set_ylabel("Volumen", color="#9fb0bd")
     legend_handles = [
         Line2D(
@@ -453,38 +458,86 @@ def _render_price_volume_chart(report: TickerTechnicalReport, path: Path) -> Non
             lw=max(1.5, width),
             alpha=0.9,
             linestyle=linestyle,
-            label=_sma_legend_label(frame, period, label),
+            label=_sma_legend_label(history, period, label),
         )
         for period, label, color, width, linestyle in sma_specs
-        if not _moving_average_series(frame, period).dropna().empty
+        if not _moving_average_series(history, period).dropna().empty
     ]
     if legend_handles:
         price_ax.legend(
             handles=legend_handles,
-            loc="upper left",
-            bbox_to_anchor=(0.01, 0.98),
+            loc="lower left",
+            bbox_to_anchor=(0.0, 1.005),
             ncol=min(3, len(legend_handles)),
             facecolor="#101820",
             edgecolor="#22313c",
             labelcolor="#d9e6ee",
             framealpha=0.9,
-            fontsize=7.8,
+            fontsize=9.5,
             borderpad=0.35,
             handlelength=1.8,
             columnspacing=1.0,
         )
 
+    support_low = _num(stats.get("support_low"))
+    support_high = _num(stats.get("support_high"))
+    levels = [
+        (support_low, "Soporte crítico", "#ff6b6b"),
+        (stats.get("resistance_low"), "Recuperación", "#ffd166"),
+        (stats.get("last"), "Último", "#eef6fb"),
+    ]
+    if support_low is not None and support_high is not None:
+        immediate_low = max(support_low, _round_level(support_high * 0.97))
+        price_ax.axhspan(immediate_low, support_high, color="#4cb3ff", alpha=0.10)
+        levels.append(((immediate_low + support_high) / 2, "Soporte inmediato\n" + _fmt_level_range(immediate_low, support_high), "#4cb3ff"))
+    bounds = [value for value, _, _ in levels if _num(value) is not None]
+    low, high = price_ax.get_ylim()
+    low, high = min([low, *bounds]), max([high, *bounds])
+    pad = max(high - low, 1.0) * 0.04
+    price_ax.set_ylim(low - pad, high + pad)
     _annotate_price_levels(
         price_ax,
-        [
-            (stats.get("support_low"), "soporte crítico", "#ff6b6b"),
-            (stats.get("resistance_low"), "recuperación", "#ffd166"),
-        ],
+        levels,
+        last_price=stats.get("last"),
     )
     _annotate_volume_gap(volume_ax, stats)
 
-    fig.savefig(path, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.18)
+    fig.savefig(path, dpi=155, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.18)
     plt.close(fig)
+
+
+def _chart_identity_label(report: TickerTechnicalReport) -> str:
+    identity = report.frame.attrs.get("series_identity", {})
+    interval = identity.get("interval")
+    period = "Diario" if interval == "1d" or report.data_source == "yfinance" else interval
+    return " · ".join(str(value).upper() if i < 3 else str(value) for i, value in enumerate(
+        (report.ticker, report.asset_type, report.currency, period)
+    ) if value)
+
+
+def _chart_window_label(report: TickerTechnicalReport, frame: Any) -> str:
+    first = frame.index[0].strftime("%d/%m/%y")
+    last = frame.index[-1].strftime("%d/%m/%y")
+    return f"{len(frame)} velas visibles · {first}–{last} · Corte {_fmt_dt(report.as_of)}"
+
+
+def _chart_source_label(report: TickerTechnicalReport) -> str:
+    counts = report.signal.candle_source_counts or {}
+    labels = {"COCOS": "COCOS", "TRADINGVIEW_BYMA": "TradingView BYMA", "internal_snapshot": "reconstruidas"}
+    detail = " + ".join(f"{int(count)} {labels.get(source, source)}" for source, count in sorted(counts.items()))
+    return f"Historia: {report.candle_count} velas · {detail or report.data_source}"
+
+
+def _set_chart_dates(ax: Any, frame: Any) -> None:
+    step = max(1, math.ceil((len(frame) - 1) / 5))
+    positions = list(range(0, len(frame), step))
+    if positions[-1] != len(frame) - 1:
+        if len(frame) - 1 - positions[-1] < step * 0.5:
+            positions[-1] = len(frame) - 1
+        else:
+            positions.append(len(frame) - 1)
+    ax.set_xticks(positions, [frame.index[i].strftime("%d/%m/%y") for i in positions])
+    ax.set_xlim(-1.5, len(frame) + 0.5)
 
 
 def _mpf_style() -> Any:
@@ -527,7 +580,7 @@ def _style_mpl_axis(ax: Any) -> None:
     ax.set_facecolor("#0f1a23")
     ax.set_axisbelow(True)
     ax.grid(True, color="#263541", linewidth=0.7, alpha=0.85, zorder=0)
-    ax.tick_params(colors="#9fb0bd", labelsize=8.5)
+    ax.tick_params(colors="#9fb0bd", labelsize=10)
     for spine in ax.spines.values():
         spine.set_color("#22313c")
 
@@ -561,7 +614,7 @@ def _sma_legend_label(frame: Any, period: int, label: str) -> str:
     value = _last_finite_value(_moving_average_series(frame, period))
     if value is None:
         return label
-    return f"{label} {_fmt_axis_money(value)}"
+    return f"{label} {_fmt_level(value)}"
 
 
 def _level_label_layout(
@@ -605,11 +658,7 @@ def _fmt_axis_money(value: Any) -> str:
     number = _num(value)
     if number is None:
         return ""
-    if abs(number) >= 1_000_000:
-        return f"${number / 1_000_000:.1f}M"
-    if abs(number) >= 1_000:
-        return f"${number / 1_000:.0f}k"
-    return f"${number:.0f}"
+    return _fmt_level(number)
 
 
 def _fmt_axis_volume(value: Any) -> str:
@@ -649,6 +698,8 @@ def _annotate_price_level(ax: Any, value: Any, label: str, color: str) -> None:
 def _annotate_price_levels(
     ax: Any,
     levels: list[tuple[Any, str, str]],
+    *,
+    last_price: Any = None,
 ) -> None:
     cleaned: list[tuple[float, str, str]] = []
     for value, label, color in levels:
@@ -656,19 +707,26 @@ def _annotate_price_levels(
         if number is None:
             continue
         cleaned.append((number, label, color))
-        ax.axhline(number, color=color, linewidth=1.0, linestyle="--", alpha=0.75)
+        if "\n" not in label:
+            ax.axhline(number, color=color, linewidth=1.0, linestyle="--", alpha=0.75)
 
     for number, label_y, label, color in _level_label_layout(cleaned, ax.get_ylim()):
-        va = "center" if abs(label_y - number) > 1e-9 else "bottom"
-        ax.text(
-            0.995,
-            label_y,
-            f" {label} {_fmt_level(number)}",
-            transform=ax.get_yaxis_transform(),
+        current = _num(last_price)
+        distance = f" ({(number / current - 1):+.1%})" if current and label not in {"Último"} and "\n" not in label else ""
+        text = label if "\n" in label else f"{label}\n{_fmt_level(number)}{distance}"
+        ax.annotate(
+            text,
+            xy=(1.0, number),
+            xytext=(1.025, label_y),
+            xycoords=ax.get_yaxis_transform(),
+            textcoords=ax.get_yaxis_transform(),
             color=color,
-            fontsize=8.1,
-            ha="right",
-            va=va,
+            fontsize=10,
+            ha="left",
+            va="center",
+            annotation_clip=False,
+            parse_math=False,
+            arrowprops={"arrowstyle": "-", "color": color, "lw": 0.9, "relpos": (0, 0.5)},
             bbox={
                 "facecolor": "#0b1117",
                 "edgecolor": color,
@@ -712,48 +770,52 @@ def _render_momentum_chart(report: TickerTechnicalReport, path: Path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
-    import matplotlib.dates as mdates
     import matplotlib.pyplot as plt
 
-    frame = _chart_frame(report.frame, limit=260)
+    history = _chart_frame(report.frame, limit=len(report.frame))
+    frame = history.tail(CHART_VISIBLE_CANDLES)
     if len(frame) < 2:
         raise ValueError(f"{report.ticker}: no hay datos suficientes para graficar")
 
-    close = frame["Close"]
-    dates = frame.index
-    rsi = _rsi(close)
-    macd_line, macd_signal, macd_hist = _macd_series(close)
+    close = history["Close"]
+    dates = range(len(frame))
+    rsi = _rsi(close).reindex(frame.index)
+    macd_line, macd_signal, macd_hist = (series.reindex(frame.index) for series in _macd_series(close))
 
     fig, (rsi_ax, macd_ax) = plt.subplots(
         2,
         1,
         sharex=True,
-        figsize=(13.2, 8.0),
+        figsize=(12, 10),
         dpi=155,
         gridspec_kw={"height_ratios": [1.0, 1.15], "hspace": 0.14},
     )
     fig.set_facecolor("#0b1117")
+    fig.subplots_adjust(left=0.09, right=0.94, top=0.75, bottom=0.10, hspace=0.35)
     for ax in (rsi_ax, macd_ax):
         _style_mpl_axis(ax)
 
     fig.suptitle(
-        f"{report.ticker} momentum",
+        f"{_chart_identity_label(report)} · Momentum",
         x=0.045,
         y=0.975,
         ha="left",
         color="#eef6fb",
-        fontsize=20,
+        fontsize=18,
         fontweight="bold",
     )
     fig.text(
         0.045,
         0.932,
-        f"RSI {_fmt_number(_rsi_value(close), decimals=1)} | MACD {_macd_label(_frame_stats(frame))}",
+        f"RSI 14: {_fmt_number(_rsi_value(close), decimals=1)}\nMACD: {_macd_label(_frame_stats(report.frame))}",
         color="#9fb0bd",
-        fontsize=10,
+        fontsize=12,
+        va="top",
     )
+    fig.text(0.045, 0.85, _chart_window_label(report, frame), color="#9fb0bd", fontsize=10)
+    fig.text(0.045, 0.815, _chart_source_label(report), color="#ffd166" if report.signal.has_reconstructed_candles else "#9fb0bd", fontsize=10)
 
-    rsi_ax.plot(dates, rsi, color="#6ee7a8", linewidth=1.7, label="RSI 14")
+    rsi_ax.plot(dates, rsi, color="#6ee7a8", linewidth=1.7, label=f"RSI 14 · {_fmt_number(_last_finite_value(rsi), decimals=1)}")
     rsi_ax.fill_between(dates, 70, 100, color="#ff6b6b", alpha=0.08)
     rsi_ax.fill_between(dates, 0, 30, color="#4cb3ff", alpha=0.08)
     rsi_ax.set_ylim(0, 100)
@@ -770,27 +832,27 @@ def _render_momentum_chart(report: TickerTechnicalReport, path: Path) -> None:
             va="center",
             ha="left",
         )
-    rsi_ax.legend(loc="upper left", facecolor="#101820", edgecolor="#22313c", labelcolor="#d9e6ee")
+    rsi_ax.legend(loc="lower left", bbox_to_anchor=(0, 1.015), facecolor="#101820", edgecolor="#22313c", labelcolor="#d9e6ee")
 
     hist_colors = ["#6ee7a8" if value >= 0 else "#ff6b6b" for value in macd_hist.fillna(0)]
-    macd_ax.bar(dates, macd_hist, color=hist_colors, alpha=0.45, width=0.85, label="Histograma")
-    macd_ax.plot(dates, macd_line, color="#4cb3ff", linewidth=1.5, label="MACD")
-    macd_ax.plot(dates, macd_signal, color="#ffb86b", linewidth=1.3, label="Señal")
+    macd_ax.bar(dates, macd_hist, color=hist_colors, alpha=0.45, width=0.85, label=f"Histograma {_fmt_number(_last_finite_value(macd_hist))}")
+    macd_ax.plot(dates, macd_line, color="#4cb3ff", linewidth=1.5, label=f"MACD {_fmt_number(_last_finite_value(macd_line))}")
+    macd_ax.plot(dates, macd_signal, color="#ffb86b", linewidth=1.3, label=f"Señal {_fmt_number(_last_finite_value(macd_signal))}")
     macd_ax.axhline(0, color="#6c7c88", linewidth=0.9)
     macd_ax.set_ylabel("MACD", color="#9fb0bd")
     macd_ax.legend(
-        loc="upper left",
+        loc="lower left",
+        bbox_to_anchor=(0, 1.015),
         ncol=3,
         facecolor="#101820",
         edgecolor="#22313c",
         labelcolor="#d9e6ee",
         fontsize=8.5,
     )
-    macd_ax.xaxis.set_major_locator(mdates.AutoDateLocator(minticks=6, maxticks=9))
-    macd_ax.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m/%y"))
+    _set_chart_dates(macd_ax, frame)
     macd_ax.tick_params(axis="x", rotation=0)
 
-    fig.savefig(path, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.18)
+    fig.savefig(path, dpi=155, facecolor=fig.get_facecolor(), bbox_inches="tight", pad_inches=0.18)
     plt.close(fig)
 
 
@@ -1044,11 +1106,12 @@ def _scenario_sentence(
     if not has_position:
         if recovery != "N/A" and support_critical != "N/A":
             return (
-                "considerar entrada si recupera las medias o confirma un piso "
+                f"considerar entrada si supera la referencia de recuperación {recovery} "
+                "o confirma un piso "
                 f"con volumen. Invalidación: cierre sostenido debajo de {support_critical}."
             )
         if recovery != "N/A":
-            return "considerar entrada solo si recupera las medias con volumen."
+            return f"considerar entrada solo si supera la referencia de recuperación {recovery} con volumen."
         return "permanecer fuera hasta que aparezca ruptura o piso medible."
     if support_critical != "N/A":
         return (
@@ -1062,7 +1125,7 @@ def _horizon_lines(stats: dict[str, float | None]) -> list[str]:
     return [
         f"   Largo plazo: <b>{_long_state(stats)}</b> - SMA200 {_fmt_pct(stats.get('dist_sma200'))}, 60r {_fmt_pct(stats.get('ret_60'))}.",
         f"   Medio plazo: <b>{_medium_state(stats)}</b> - SMA20 {_fmt_pct(stats.get('dist_sma20'))}, SMA50 {_fmt_pct(stats.get('dist_sma50'))}, 20r {_fmt_pct(stats.get('ret_20'))}.",
-        f"   Corto plazo: <b>{_short_state(stats)}</b> - {escape(_ema_relation(stats))}, MACD {escape(_macd_label(stats))}, RSI {_fmt_number(stats.get('rsi_14'), decimals=1)}.",
+        f"   Corto plazo: <b>{_short_state(stats)}</b> - {escape(_ema_relation(stats))}; MACD {escape(_macd_label(stats))}; RSI {_fmt_number(stats.get('rsi_14'), decimals=1)}.",
     ]
 
 
@@ -1183,7 +1246,10 @@ def _follow_up_sentence(
     recovery = _fmt_level_range(stats.get("resistance_low"), stats.get("resistance_high"))
     if not has_position:
         if recovery != "N/A":
-            return "Agregar solo si recupera medias o confirma piso con volumen."
+            return (
+                f"Evaluar entrada si supera la referencia de recuperación {recovery} "
+                "o confirma piso con volumen."
+            )
         return "Esperar confirmación antes de tomar riesgo."
     if support != "N/A":
         return f"Mantener mientras respete {support}; revisar exposición si lo pierde."
@@ -1256,6 +1322,16 @@ def _ema_relation(stats: dict[str, float | None]) -> str:
 
 
 def _macd_label(stats: dict[str, float | None]) -> str:
+    ema12 = _num(stats.get("ema_12"))
+    ema26 = _num(stats.get("ema_26"))
+    if ema12 is None or ema26 is None:
+        line_label = "N/A"
+    else:
+        line_label = "positiva" if ema12 > ema26 else "negativa" if ema12 < ema26 else "neutral"
+    return f"línea {line_label} | histograma {_macd_hist_label(stats)}"
+
+
+def _macd_hist_label(stats: dict[str, float | None]) -> str:
     hist = _num(stats.get("macd_hist"))
     prev = _num(stats.get("macd_hist_prev"))
     if hist is None:
