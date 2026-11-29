@@ -38,6 +38,7 @@ if "telegram" not in sys.modules:
     telegram.Update = _TelegramDummy
     constants.ParseMode = types.SimpleNamespace(HTML="HTML")
     error.BadRequest = _BadRequest
+    error.TimedOut = type("TimedOut", (Exception,), {})
     ext.Application = _TelegramDummy
     ext.CallbackQueryHandler = _TelegramDummy
     ext.CommandHandler = _TelegramDummy
