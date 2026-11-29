@@ -73,7 +73,7 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
     if tokens and tokens[0].startswith('/backtest'):
         tokens.pop(0)
     options = {}
-    names = {'desde', 'hasta', 'ruedas', 'capital', 'tickers', 'horas', 'medir', 'horizontes', 'comision', 'deslizamiento', 'arranque'}
+    names = {'desde', 'hasta', 'ruedas', 'capital', 'tickers', 'horas', 'medir', 'horizontes', 'comision', 'deslizamiento', 'arranque', 'anclar'}
     names.update(ROTATION_DEFAULTS)
     while tokens:
         token = tokens.pop(0)
@@ -154,6 +154,9 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
     mode = options.get('arranque', 'nativo').lower()
     if mode not in ('radar', 'nativo', 'cartera'):
         raise ValueError('Arranque: cartera, nativo o radar.')
+    anchor = options.get('anclar', 'inicio').lower()
+    if anchor not in ('inicio', 'corte') or (anchor == 'corte' and mode != 'cartera'):
+        raise ValueError('anclar=corte solo con arranque=cartera (anclar=inicio por defecto).')
     result = prepare_spec(dict(schema='backtest-v1', command='/analisis_full', start=start.isoformat(), end=end.isoformat(),
                 sessions=[d.isoformat() for d in days], hours=[h.strftime('%H:%M') for h in hours],
                 cutoffs=[datetime.combine(d,h,ART).isoformat() for d in days for h in hours],
@@ -162,6 +165,9 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
                 slippage_rate=str(slip / 100), latency_seconds=60, startup=mode,
                 variant={'radar': 'PAPER_CASH_BRIDGE', 'cartera': 'PRODUCTION_PARITY'}.get(mode, 'NATIVE_FULL'),
                 methodology='CURRENT_FULL_ENGINE_ON_HISTORICAL_CAPTURE_V1'))
+    if anchor == 'corte':
+        # Parity check: every cut restarts from the real snapshot <= that cut (engine vs engine).
+        result['reanchor'] = True
     supplied = {key:(options[key].upper() if key=='radar_buy_tiers' else int(options[key]))
                 for key in ROTATION_DEFAULTS if key in options}
     if supplied:
@@ -179,7 +185,9 @@ def describe(spec: dict) -> str:
             f"Medir: {', '.join(spec['metrics'])}\n"
             f"Comisión {Decimal(spec['fee_rate'])*100}% + deslizamiento {Decimal(spec['slippage_rate'])*100}% por lado\n"
             f"Motor: /analisis_full · arranque: {spec['startup']}" +
-            (' (paridad con producción: cartera real al primer corte, mismos flags, sin radar;'
+            (' (chequeo de paridad: cada corte parte de la cartera real de ese momento; sin métricas'
+             ' económicas).' if spec.get('reanchor') else
+             ' (paridad con producción: cartera real al primer corte, mismos flags, sin radar;'
              ' el capital no se usa).' if spec['startup'] == 'cartera'
              else ' (compras desde efectivo habilitadas solo en la simulación; no replica producción).') +
             ('\nFiltros del backtest: ' + ', '.join(

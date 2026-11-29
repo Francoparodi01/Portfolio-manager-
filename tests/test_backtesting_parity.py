@@ -162,3 +162,32 @@ class Capture(unittest.IsolatedAsyncioTestCase):
         result, conn = await self._run(self._market([]), 'nativo')
         self.assertNotIn('start_portfolio', result)
         self.assertFalse(any('FROM portfolio_snapshots' in c[0] for c in conn.calls))
+
+
+class Reanchor(unittest.TestCase):
+    def test_anchor_per_cut_only_in_portfolio_mode(self):
+        self.assertTrue(parse_spec('arranque=cartera anclar=corte', NOW)['reanchor'])
+        self.assertNotIn('reanchor', parse_spec('arranque=cartera', NOW))
+        with self.assertRaises(ValueError):
+            parse_spec('arranque=nativo anclar=corte', NOW)
+
+    def test_reset_discards_the_simulated_book(self):
+        b = book()
+        b.qty['NVDA'] = 99
+        parity.clone_start_portfolio(b, dict(scraped_at=T.isoformat(), cash=10, positions=[
+            dict(ticker='AMD', currency='ARS', quantity=1, market_value=100)]), reset=True)
+        self.assertEqual((b.qty['AMD'], b.qty['NVDA']), (1, 0))
+
+
+class ReanchorCapture(Capture):
+    async def test_reanchor_captures_one_snapshot_per_cut(self):
+        conn = CursorConnection(self._market([{'cutoff': '2026-07-01T14:00:00+00:00', 'positions': '[]'}]))
+        spec = dict(start='2026-07-01', asof='2026-09-25T17:00:00-03:00', tickers=[], startup='cartera',
+                    reanchor=True, cutoffs=['2026-07-01T11:00:00-03:00', '2026-07-01T16:00:00-03:00'])
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(capture.asyncpg, 'connect', new=AsyncMock(return_value=conn)):
+            result = await capture.capture_database('postgresql://test', spec, Path(tmp), owner=1)
+        self.assertEqual(result['cut_portfolios'], 1)
+        sql, args, _ = next(c for c in conn.calls if 'CROSS JOIN LATERAL' in c[0])
+        self.assertEqual(len(args[0]), 2)
+        self.assertTrue(sql.endswith('LIMIT 3'))

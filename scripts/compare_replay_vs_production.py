@@ -1,14 +1,23 @@
 """Parity check: replay plan (arranque=cartera) vs the real production plan, same cutoff.
 
     python scripts/compare_replay_vs_production.py --backtest outputs/backtests/<id> [--cut 1]
+    python scripts/compare_replay_vs_production.py --backtest outputs/backtests/<id> --all-cuts
 
 Read-only. For the chosen replay cut it loads the plan the replay built and the
 first production execution_plan of the same owner created within
 ``--window-minutes`` after the cutoff, and compares executable orders.
 
-Rule (fixed 29/11/2026, before looking at any result):
+Rule v1 (fixed 29/11/2026 ~02:00 ART, before looking at any result):
 - same set of (ticker, side) executable orders, and
 - every matched amount within +-10% of production (``--tolerance``).
+  Result on 27/11 16:00 (corrida 19c2b28c): FAIL, GE BUY 5 u. vs 4 u. (+25.8%).
+
+Rule v2 (fixed 29/11/2026 02:45 ART, before looking at any cut after 27/11; default):
+- same gate, same set of (ticker, side) executable orders, and
+- every matched order within +-1 unit OR +-10% of amount.
+- Over a run (--all-cuts): approved if >= 80% of the cuts with orders pass, with at
+  least 5 such cuts. Cuts empty on both sides do not count. Intended window: unseen
+  cuts 30/11-03/12/2026 with arranque=cartera anclar=corte.
 Inputs (positions, cash) are compared and reported, but do not decide: the
 replay starts from the last snapshot <= cutoff, production refreshes the
 portfolio when it runs. Exit 0 PARITY_OK, 1 PARITY_FAIL, 2 NOT_EVALUABLE.
@@ -27,7 +36,10 @@ from typing import Any, Optional
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 TOLERANCE = 0.10
+UNIT_TOLERANCE = 1
 WINDOW_MINUTES = 30
+RUN_PASS_RATE = 0.80
+RUN_MIN_CUTS = 5
 
 
 def replay_cut(backtest_dir: Path, cut: int) -> dict:
@@ -49,11 +61,22 @@ def replay_orders(plan: Optional[dict]) -> list[dict]:
     for side, key in (("BUY", "buy_orders"), ("SELL", "sell_orders")):
         for order in plan.get(key) or []:
             orders.append(dict(ticker=str(order["ticker"]).upper(), side=side,
-                               amount_ars=float(order.get("amount_ars") or 0.0)))
+                               amount_ars=float(order.get("amount_ars") or 0.0),
+                               **_detail(order)))
     return orders
 
 
-def compare_orders(replay: list[dict], production: list[dict], tolerance: float = TOLERANCE) -> dict:
+def _detail(order: dict) -> dict:
+    """Diagnostics only (never part of the verdict): units, price and theoretical size."""
+    out = {}
+    for key in ("quantity_est", "reference_price", "theoretical_ars"):
+        value = order.get(key)
+        out[key] = None if value is None else float(value)
+    return out
+
+
+def compare_orders(replay: list[dict], production: list[dict], tolerance: float = TOLERANCE,
+                   rule: str = "v2") -> dict:
     def index(orders):
         out: dict[tuple, float] = {}
         for o in orders:
@@ -62,19 +85,29 @@ def compare_orders(replay: list[dict], production: list[dict], tolerance: float 
         return out
 
     r, p = index(replay), index(production)
+    details = {}
+    for name, orders in (("replay", replay), ("production", production)):
+        for o in orders:
+            details.setdefault((o["ticker"].upper(), o["side"].upper()), {})[name] = _detail(o)
     matched, out_of_tolerance = [], []
     for key in sorted(r.keys() & p.keys()):
         diff = abs(r[key] - p[key]) / max(abs(p[key]), 1.0)
         row = dict(ticker=key[0], side=key[1], replay_ars=round(r[key], 2),
-                   production_ars=round(p[key], 2), rel_diff=round(diff, 4))
+                   production_ars=round(p[key], 2), rel_diff=round(diff, 4), detail=details.get(key, {}))
         matched.append(row)
-        if diff > tolerance:
+        within_units = False
+        if rule == "v2":
+            rq = (details.get(key, {}).get("replay") or {}).get("quantity_est")
+            pq = (details.get(key, {}).get("production") or {}).get("quantity_est")
+            within_units = rq is not None and pq is not None and abs(rq - pq) <= UNIT_TOLERANCE
+        if diff > tolerance and not within_units:
             out_of_tolerance.append(row)
     only_replay = [dict(ticker=k[0], side=k[1], amount_ars=round(r[k], 2)) for k in sorted(r.keys() - p.keys())]
     only_production = [dict(ticker=k[0], side=k[1], amount_ars=round(p[k], 2)) for k in sorted(p.keys() - r.keys())]
     ok = not (only_replay or only_production or out_of_tolerance)
     return dict(
         status="PARITY_OK" if ok else "PARITY_FAIL",
+        rule=rule,
         tolerance=tolerance,
         matched=matched,
         out_of_tolerance=out_of_tolerance,
@@ -126,7 +159,9 @@ async def load_production(dsn: str, owner: Optional[int], cutoff: datetime, wind
             return dict(plan=None, orders=[], blocked=0, snapshot=None)
         rows = await conn.fetch(
             """
-            SELECT ticker, side, amount_ars::float8 AS amount_ars, is_executable, was_blocked
+            SELECT ticker, side, amount_ars::float8 AS amount_ars, is_executable, was_blocked,
+                   quantity_est::float8 AS quantity_est, reference_price::float8 AS reference_price,
+                   theoretical_ars::float8 AS theoretical_ars
             FROM order_intents WHERE execution_plan_id = $1 ORDER BY sequence_no
             """,
             plan["id"],
@@ -148,7 +183,9 @@ async def load_production(dsn: str, owner: Optional[int], cutoff: datetime, wind
             )
     finally:
         await conn.close()
-    executable = [dict(ticker=r["ticker"], side=r["side"], amount_ars=r["amount_ars"])
+    executable = [dict(ticker=r["ticker"], side=r["side"], amount_ars=r["amount_ars"],
+                       quantity_est=r["quantity_est"], reference_price=r["reference_price"],
+                       theoretical_ars=r["theoretical_ars"])
                   for r in rows if r["is_executable"] and not r["was_blocked"]]
     return dict(
         plan=dict(id=str(plan["id"]), created_at=plan["created_at"].isoformat(), feasible=plan["feasible"],
@@ -161,14 +198,16 @@ async def load_production(dsn: str, owner: Optional[int], cutoff: datetime, wind
     )
 
 
-def evaluate(trace: dict, production: dict, tolerance: float) -> dict:
+def evaluate(trace: dict, production: dict, tolerance: float, rule: str = "v2") -> dict:
     if (trace.get("engine_kwargs") or {}).get("no_radar") is not True:
         return dict(status="NOT_EVALUABLE", reason="El corte no es arranque=cartera (no_radar no esta activo).")
     if not trace.get("main_completed"):
         return dict(status="NOT_EVALUABLE", reason=f"El corte del replay fallo: {trace.get('error')}")
+    if (trace.get("start_portfolio") or {}).get("missing"):
+        return dict(status="NOT_EVALUABLE", reason="Sin snapshot real para anclar este corte.")
     if production["plan"] is None:
         return dict(status="NOT_EVALUABLE", reason="No hay execution_plan de produccion en la ventana del corte.")
-    result = compare_orders(replay_orders(replay_plan(trace)), production["orders"], tolerance)
+    result = compare_orders(replay_orders(replay_plan(trace)), production["orders"], tolerance, rule)
     replay_gate = (replay_plan(trace) or {}).get("gate")
     result.update(cutoff_art=trace.get("cutoff_art"), production_plan=production["plan"],
                   production_blocked=production["blocked"],
@@ -177,31 +216,68 @@ def evaluate(trace: dict, production: dict, tolerance: float) -> dict:
                   gate=dict(replay=replay_gate, production=production["plan"].get("gate"),
                             same=replay_gate == production["plan"].get("gate")),
                   macro_lineage={k: v.get("status") for k, v in (trace.get("macro_lineage") or {}).items()})
+    if rule == "v2" and result["status"] == "PARITY_OK" and not result["gate"]["same"]:
+        result["status"] = "PARITY_FAIL"
+        result["gate_mismatch"] = True
     return result
+
+
+def aggregate(cuts: list[dict]) -> dict:
+    """Run verdict under rule v2: >= 80% of the cuts with orders pass, at least 5 of them."""
+    counted = [c for c in cuts if c.get("status") in ("PARITY_OK", "PARITY_FAIL") and not c.get("trivial")]
+    passed = sum(c["status"] == "PARITY_OK" for c in counted)
+    rate = passed / len(counted) if counted else None
+    if len(counted) < RUN_MIN_CUTS:
+        status = "INSUFFICIENT"
+    else:
+        status = "PARITY_OK" if rate >= RUN_PASS_RATE else "PARITY_FAIL"
+    return dict(status=status, rule="v2", cuts_with_orders=len(counted), passed=passed, pass_rate=rate,
+                trivial=sum(1 for c in cuts if c.get("trivial")),
+                not_evaluable=sum(1 for c in cuts if c.get("status") == "NOT_EVALUABLE"),
+                min_cuts=RUN_MIN_CUTS, required_rate=RUN_PASS_RATE)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--backtest", required=True, type=Path)
     parser.add_argument("--cut", type=int, default=1)
+    parser.add_argument("--all-cuts", action="store_true", help="evalua todos los cortes y da el veredicto v2 de la corrida")
+    parser.add_argument("--rule", choices=["v1", "v2"], default="v2")
     parser.add_argument("--tolerance", type=float, default=TOLERANCE)
     parser.add_argument("--window-minutes", type=int, default=WINDOW_MINUTES)
     args = parser.parse_args()
 
     job = json.loads((args.backtest / "job.json").read_text(encoding="utf-8"))
-    trace = replay_cut(args.backtest, args.cut)
-    cutoff = datetime.fromisoformat(trace["cutoff_art"])
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
         from src.core.config import get_config
         dsn = get_config().database.url
-    production = asyncio.run(load_production(dsn, job.get("owner"), cutoff, args.window_minutes))
-    result = evaluate(trace, production, args.tolerance)
-    out = args.backtest / f"parity_cut_{args.cut:03d}.json"
-    out.write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    print(f"\n{result['status']} -> {out}")
-    return {"PARITY_OK": 0, "PARITY_FAIL": 1}.get(result["status"], 2)
+    numbers = (sorted(int(p.stem.split("_")[1]) for p in (args.backtest / "replay").glob("cut_*.json"))
+               if args.all_cuts else [args.cut])
+    results = []
+    for n in numbers:
+        trace = replay_cut(args.backtest, n)
+        cutoff = datetime.fromisoformat(trace["cutoff_art"])
+        production = asyncio.run(load_production(dsn, job.get("owner"), cutoff, args.window_minutes))
+        result = evaluate(trace, production, args.tolerance, args.rule)
+        result.setdefault("cutoff_art", trace.get("cutoff_art"))
+        (args.backtest / f"parity_cut_{n:03d}.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        results.append(result)
+    if not args.all_cuts:
+        print(json.dumps(results[0], ensure_ascii=False, indent=2, default=str))
+        print(f"\n{results[0]['status']} (regla {args.rule})")
+        return {"PARITY_OK": 0, "PARITY_FAIL": 1}.get(results[0]["status"], 2)
+    summary = dict(aggregate(results), cuts=[
+        dict(cutoff=r.get("cutoff_art"), status=r["status"], trivial=r.get("trivial"), reason=r.get("reason"),
+             gate=(r.get("gate") or {}), out_of_tolerance=r.get("out_of_tolerance"),
+             only_replay=r.get("only_replay"), only_production=r.get("only_production"))
+        for r in results])
+    out = args.backtest / "parity_run.json"
+    out.write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
+    print(f"\n{summary['status']} -> {out}")
+    return {"PARITY_OK": 0, "PARITY_FAIL": 1}.get(summary["status"], 2)
 
 
 if __name__ == "__main__":

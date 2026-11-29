@@ -82,7 +82,7 @@ def parse_start_portfolio(row: dict) -> dict:
     return dict(row, positions=list(positions))
 
 
-def clone_start_portfolio(book, row: dict) -> dict:
+def clone_start_portfolio(book, row: dict, *, reset: bool = False) -> dict:
     """Load the real snapshot into ``book`` (cash + whole-unit ARS positions).
 
     Positions are valued at the book's own causal mark at the snapshot time, and
@@ -95,6 +95,10 @@ def clone_start_portfolio(book, row: dict) -> dict:
     if isinstance(asof, str):
         from src.backtesting.ledger import dt
         asof = dt(asof)
+    if reset:  # anclar=corte: discard the simulated book, the real snapshot is the input
+        for t in book.qty:
+            book.qty[t] = 0
+            book.basis[t] = Decimal(0)
     book.cash = Decimal(str(snapshot.get("cash") or 0))
     excluded = []
     for position in snapshot["positions"]:

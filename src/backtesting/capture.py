@@ -127,6 +127,21 @@ async def capture_database(dsn: str, spec: dict, dest: Path, owner: int | None =
                       AND ($3::bigint IS NULL OR s.owner_chat_id IS NULL OR s.owner_chat_id = $3)
                     ORDER BY s.scraped_at DESC LIMIT 1) latest''',
                     [first_cut, first_cut - timedelta(days=START_SNAPSHOT_MAX_AGE_DAYS), owner], 1)
+            if spec.get('reanchor'):
+                cutoffs = [datetime.fromisoformat(c) for c in spec['cutoffs']]
+                await collect('cut_portfolios', '''SELECT c.cutoff, s.* FROM unnest($1::timestamptz[]) AS c(cutoff)
+                    CROSS JOIN LATERAL (SELECT s.snapshot_id,s.scraped_at,s.cash_ars::float8 AS cash,
+                        s.total_value_ars::float8 AS total,
+                        COALESCE((SELECT jsonb_agg(jsonb_build_object('ticker',p.ticker,'asset_type',p.asset_type,
+                            'currency',p.currency,'quantity',p.quantity::float8,'market_value',p.market_value::float8)
+                            ORDER BY p.ticker) FROM positions p WHERE p.snapshot_id=s.snapshot_id AND p.quantity>0),
+                            '[]'::jsonb)::text AS positions
+                        FROM portfolio_snapshots s
+                        WHERE s.scraped_at <= c.cutoff AND s.scraped_at >= c.cutoff - make_interval(days => $2)
+                          AND ($3::bigint IS NULL OR s.owner_chat_id IS NULL OR s.owner_chat_id = $3)
+                        ORDER BY s.scraped_at DESC LIMIT 1) s
+                    ORDER BY c.cutoff''',
+                    [cutoffs, START_SNAPSHOT_MAX_AGE_DAYS, owner], len(cutoffs))
         if not counts['daily_candles'] or not counts['intraday_points']:
             raise ValueError('No hay velas o cotizaciones históricas para ese período.')
         if spec.get('startup') == 'cartera' and not counts.get('start_portfolio'):

@@ -49,6 +49,7 @@ BOOK = Ledger(ROWS,TICKERS,SCHEDULE['initial_cash'],SCHEDULE['fee_rate'],SCHEDUL
 PARITY = is_parity(SCHEDULE)
 ENGINE_KWARGS = replay_engine_kwargs(SCHEDULE)
 START_PORTFOLIO = clone_start_portfolio(BOOK, ROWS['start_portfolio'][0]) if PARITY else None
+REANCHOR = {dt(r['cutoff']): r for r in ROWS.get('cut_portfolios', [])} if SCHEDULE.get('reanchor') else None
 ART = ZoneInfo('America/Argentina/Buenos_Aires')
 NOW = None
 TRACE = {}
@@ -296,7 +297,7 @@ def cached_technical(ticker,frame):
 tech.analyze_ticker_from_frame=cached_technical
 
 async def run():
-    global NOW,TRACE
+    global NOW,TRACE,START_PORTFOLIO
     limit=len(SCHEDULE['cutoffs'])
     label='replay'
     output_dir=ROOT/label
@@ -307,6 +308,9 @@ async def run():
     for i,cutoff in enumerate(SCHEDULE['cutoffs'][offset:limit],start=offset):
         if (ROOT/'cancel').exists():raise SystemExit(2)
         NOW=dt(cutoff).astimezone(timezone.utc)
+        if REANCHOR is not None:
+            row=REANCHOR.get(NOW)
+            START_PORTFOLIO=clone_start_portfolio(BOOK,row,reset=True) if row else dict(missing=True)
         TRACE=dict(cutoff_art=cutoff,scenario=SCHEDULE['variant'],engine_variant=label,
             call_counts={k:0 for k in ['run_optimizer','derive_decision_intents','reconcile_funding','run_opportunity_analysis']},main_started=True,
             optional_events_status='LIMITED_RECONSTRUCTION_NATIVE_FALLBACKS',local_db_connect_calls=0,
