@@ -141,7 +141,54 @@ def _validate_parse_tree(query: str) -> tuple[str, ...]:
                 raise ToolValidationError(f"function not allowed: {'.'.join(str(p) for p in parts)}")
     if not relations:
         raise ToolValidationError("sql must read at least one allowlisted relation")
-    return tuple(dict.fromkeys(relations))
+    relations = tuple(dict.fromkeys(relations))
+    _require_metric_scope(select, relations)
+    return relations
+
+
+_AGGREGATES = frozenset({
+    "count", "sum", "avg", "min", "max", "stddev", "stddev_samp", "stddev_pop", "variance",
+    "var_samp", "var_pop", "corr", "covar_samp", "covar_pop", "regr_slope", "regr_intercept",
+    "regr_r2", "percentile_cont", "percentile_disc", "mode", "string_agg", "array_agg",
+    "bool_and", "bool_or", "every",
+})
+# Relations whose rows mix the primary plan with audit copies (planner_audit, blocked_audit,
+# debug). An aggregate over them without separating the scope counts audits as decisions:
+# "SELL por mes" gave 137 for November 2026 when the primary decisions were 19.
+_SCOPED_DECISION_RELATIONS = {
+    "decision_log": ("metric_scope", "is_primary_metric"),
+    "position_hold_observations": ("metric_scope",),
+}
+
+
+def _require_metric_scope(select, relations: tuple[str, ...]) -> None:
+    from pglast import ast
+
+    scoped = [r for r in relations if r in _SCOPED_DECISION_RELATIONS]
+    if not scoped:
+        return
+    aggregated = bool(select.groupClause) or any(
+        isinstance(node, ast.FuncCall) and getattr(node.funcname[-1], "sval", None) in _AGGREGATES
+        for node in _walk(select.targetList)
+    )
+    if not aggregated:
+        return
+    filters = [select.whereClause, select.groupClause, select.havingClause]
+    filters += [node.quals for node in _walk(select.fromClause) if isinstance(node, ast.JoinExpr)]
+    columns = {
+        getattr(field, "sval", None)
+        for node in _walk(filters) if isinstance(node, ast.ColumnRef)
+        for field in node.fields
+    }
+    allowed = {name for relation in scoped for name in _SCOPED_DECISION_RELATIONS[relation]}
+    if columns & allowed:
+        return
+    hint = ("filtrá is_primary_metric = true (o metric_scope = 'primary') o agrupá por metric_scope"
+            if "decision_log" in scoped else "filtrá o agrupá por metric_scope")
+    raise ToolValidationError(
+        f"{', '.join(scoped)} mezcla el plan primario con copias de auditoría "
+        f"(metric_scope: primary, planner_audit, blocked_audit, debug). Para contar o agregar: {hint}."
+    )
 
 
 AGENT_SQL_URL_ENV = "AGENT_SQL_DATABASE_URL"

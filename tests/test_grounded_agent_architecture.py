@@ -146,7 +146,7 @@ def test_grounded_llm_synthesis_keeps_runtime_provenance(monkeypatch):
 def test_sql_explorer_accepts_owner_scoped_aggregate_shape():
     query, relations = validate_exploratory_sql(
         "SELECT decision, COUNT(*) AS n, AVG(outcome_20d) AS ev FROM decision_log "
-        "WHERE outcome_20d IS NOT NULL GROUP BY decision ORDER BY n DESC"
+        "WHERE outcome_20d IS NOT NULL AND is_primary_metric GROUP BY decision ORDER BY n DESC"
     )
     assert relations == ("decision_log",)
     wrapped = _scoped_query(query, relations, allow_legacy_null=False, max_rows=100)
@@ -182,7 +182,7 @@ def test_sql_explorer_rejects_unsafe_or_ambiguous_sql(sql):
 def test_sql_explorer_allows_explicit_join_between_scoped_relations():
     query, relations = validate_exploratory_sql(
         "SELECT d.ticker, COUNT(*) AS n FROM decision_log d "
-        "JOIN broker_fills b ON b.ticker = d.ticker GROUP BY d.ticker"
+        "JOIN broker_fills b ON b.ticker = d.ticker WHERE d.metric_scope = 'primary' GROUP BY d.ticker"
     )
     assert query.startswith("SELECT")
     assert relations == ("decision_log", "broker_fills")
