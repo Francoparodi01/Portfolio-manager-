@@ -43,6 +43,13 @@ def startup_alert(spec: dict) -> str | None:
     return None
 
 
+def _no_operable_data(parity, completed, candle_reads, analyzed, plan) -> bool:
+    """Paridad: la captura es la base de producción. Un corte en el que ningún activo tuvo
+    datos analizables (sin cotización fresca) es un corte sin operar también en producción,
+    no un hueco de cobertura del replay."""
+    return bool(parity and completed and not candle_reads and not analyzed and plan is None)
+
+
 def summarize(path: Path, returncode: int) -> dict:
     spec = read(path/'job.json')['spec']
     directory = path/'replay'
@@ -50,6 +57,7 @@ def summarize(path: Path, returncode: int) -> dict:
     analyses = []
     cuts = []
     start_portfolio = None
+    parity = spec.get('startup') == 'cartera'
     # Do not retain hundreds of multi-megabyte native reports in worker memory.
     for file in sorted(directory.glob('cut_*.json')):
         raw=read(file)
@@ -63,14 +71,16 @@ def summarize(path: Path, returncode: int) -> dict:
                     technical_signal=row.get('technical_signal'),price_status=quality.get('price_status'),
                     provenance_status=quality.get('provenance_status'),warnings=row.get('warnings'),reasoning=row.get('reasoning')))
         cash_start = (raw.get('main_return') or {}).get('backtest_cash_start') or {}
+        analyzed = len(raw.get('results') or [])
+        no_data = _no_operable_data(parity, raw.get('main_completed'), raw.get('candle_reads'), analyzed, plan)
         cuts.append(dict(cutoff=raw['cutoff_art'],completed=raw.get('main_completed'),plan_present=plan is not None,
             plan_feasible=plan.get('feasible') if plan else None,gate=plan.get('gate') if plan else None,
             universe_count=(raw.get('universe_membership') or {}).get('count',0),analyzed_universe=len(raw.get('universe_results') or []),
-            fills=len(raw.get('simulated_fills') or []),status='EXECUTION_PLAN' if plan is not None else 'NO_EXECUTION_PLAN',error=raw.get('error'),
+            fills=len(raw.get('simulated_fills') or []),status=('EXECUTION_PLAN' if plan is not None else 'NO_OPERABLE_DATA' if no_data else 'NO_EXECUTION_PLAN'),error=raw.get('error'),
             cash_start_attempted=cash_start.get('attempted'),cash_start_candidates=cash_start.get('candidates'),
             cash_start_buy_orders=cash_start.get('buy_orders'),cash_start_gate=cash_start.get('gate')))
         keys=['main_completed','cutoff_art','universe_membership','candle_reads','simulated_fills','simulation_orders','valuation_after_interval']
-        traces.append(dict({k:raw.get(k) for k in keys},execution_plan=plan))
+        traces.append(dict({k:raw.get(k) for k in keys},execution_plan=plan,no_operable_data=no_data))
         del raw
     valid = [t for t in traces if t.get('main_completed')]
     summary = read(directory/'summary.json', [])
@@ -85,7 +95,9 @@ def summarize(path: Path, returncode: int) -> dict:
     isolation = read(path/'isolation.json', {})
     coverage = len(valid)/len(spec['cutoffs'])
     universe_gaps = sum(not (t.get('universe_membership') or {}).get('count') for t in valid)
-    candle_gaps = sum(not any(r['rows'] >= 60 for r in (t.get('candle_reads') or [])) for t in valid)
+    no_data_cuts = sum(bool(t.get('no_operable_data')) for t in valid)
+    candle_gaps = sum(not any(r['rows'] >= 60 for r in (t.get('candle_reads') or []))
+                      for t in valid if not t.get('no_operable_data'))
     unsafe = bool(isolation.get('external_io_attempts')) or not isolation.get('no_persist')
     evaluable = bool(valid) and not unsafe and universe_gaps == 0 and candle_gaps == 0
     status = 'COMPLETE' if evaluable and coverage == 1 and returncode == 0 else 'PARTIAL' if evaluable else 'NOT_EVALUABLE'
@@ -131,6 +143,10 @@ def summarize(path: Path, returncode: int) -> dict:
     startup = startup_alert(spec)
     if startup:
         alerts.insert(0, startup)
+    if no_data_cuts:
+        alerts.insert(0, f'{no_data_cuts} de {len(valid)} cortes sin datos operables: ningún activo de la cartera tenía '
+                         'cotización fresca, así que el motor no analizó ni operó, como producción con esos mismos datos. '
+                         'La valuación de esos días usa el último precio registrado.')
     if universe_gaps or candle_gaps:
         alerts.insert(0, f'Cobertura insuficiente: {universe_gaps} cortes sin universo y {candle_gaps} sin historial técnico mínimo. Resultado no evaluable.')
     if status == 'PARTIAL':
@@ -156,7 +172,7 @@ def summarize(path: Path, returncode: int) -> dict:
         alerts.append('Referencias SPY / efectivo no evaluables: '+benchmarks['reason'])
     if unsafe:
         alerts.insert(0, 'La validación de aislamiento no finalizó correctamente. No se publica rentabilidad.')
-    return dict(status=status, spec=spec, coverage_pct=coverage*100, completed_cuts=len(valid),
+    return dict(status=status, spec=spec, coverage_pct=coverage*100, completed_cuts=len(valid), no_operable_data_cuts=no_data_cuts,
                 planned_cuts=len(spec['cutoffs']), valued_until=final['asof'] if final else None,
                 economic_verification='NOT_VERIFIED', research_net_pnl_ars=nav-capital if nav is not None else None,
                 nav_ars=nav, return_pct=(nav/capital-1)*100 if nav is not None else None,

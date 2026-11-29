@@ -114,6 +114,25 @@ class Clone(unittest.TestCase):
         self.assertEqual(info['positions'], 2)
         self.assertAlmostEqual(info['excluded_share'], 820 / (2100 + 820))
 
+    def test_snapshot_after_split_is_not_split_again(self):
+        b = book()
+        split = dict(id=1, ticker='AMD', asset_type='CEDEAR', currency='ARS', is_active=True,
+                     quantity_factor=10.0, effective_at=(T - timedelta(days=30)).isoformat(),
+                     event_created_at=(T - timedelta(days=30)).isoformat(),
+                     effect_created_at=(T - timedelta(days=30)).isoformat(),
+                     event_updated_at=(T - timedelta(days=30)).isoformat(),
+                     effect_updated_at=(T - timedelta(days=30)).isoformat())
+        later = dict(split, id=2, quantity_factor=2.0, effective_at=(T + timedelta(days=1)).isoformat(),
+                     event_created_at=T.isoformat(), effect_created_at=T.isoformat(),
+                     event_updated_at=T.isoformat(), effect_updated_at=T.isoformat())
+        b.rows['corporate_effects'] = [split, later]
+        parity.clone_start_portfolio(b, dict(scraped_at=T.isoformat(), cash=0, positions=[
+            dict(ticker='AMD', currency='ARS', quantity=15, market_value=1500)]))
+        b.apply_corporate(T + timedelta(hours=2))
+        self.assertEqual(b.qty['AMD'], 15)            # el split anterior ya está en el snapshot
+        b.apply_corporate(T + timedelta(days=2))
+        self.assertEqual(b.qty['AMD'], 30)            # el posterior sí se aplica
+
     def test_position_without_price_is_excluded_not_invented(self):
         b = book()
         row = dict(scraped_at=(T - timedelta(days=2)).isoformat(), cash=0,

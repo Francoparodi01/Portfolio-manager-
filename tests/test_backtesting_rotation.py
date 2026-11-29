@@ -90,6 +90,25 @@ class RotationTests(unittest.TestCase):
         self.engine.derive_decision_intents(None,{}, {},3000000,'OPEN')
         self.assertAlmostEqual(self.derive_args[-1]['min_weight_delta'],.015)
 
+    def test_cartera_startup_applies_policies_from_the_first_cut(self):
+        self.spec['startup']='cartera'
+        self.install(delta_band_mult=3,redeploy_cooldown_sessions=3)
+        self.now=datetime.fromisoformat(self.spec['cutoffs'][0])
+        self.engine.derive_decision_intents(None,{}, {},3000000,'OPEN')
+        self.assertAlmostEqual(self.derive_args[-1]['min_weight_delta'],.045)
+        self.last_fill('SELL')
+        buy=self.decision(DecisionType.BUY)
+        self.assertEqual(self.fund([buy])['decisions'][0].action,DecisionType.WATCH)
+
+    def test_parity_check_rejects_overrides(self):
+        now=datetime.fromisoformat('2026-10-29T18:00:00-03:00')
+        text='desde=01/07/2026 hasta=03/07/2026 arranque=cartera anclar=corte'
+        self.assertTrue(parse_spec(text,now)['reanchor'])
+        with self.assertRaises(ValueError):
+            parse_spec(text+' delta_band_mult=3',now)
+        self.assertEqual(parse_spec('desde=01/07/2026 hasta=03/07/2026 arranque=cartera delta_band_mult=3',now)
+                         ['rotation_overrides'],{'delta_band_mult':3})
+
     def test_no_funding_tier_keeps_nonpriority(self):
         self.install(radar_buy_tiers='SIN_ESPERAR_FUNDING')
         result=self.fund(external_buys=[dict(ticker='AAA',reason='Radar elegible: Compra habilitada (no prioritaria)')])

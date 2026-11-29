@@ -99,6 +99,13 @@ def clone_start_portfolio(book, row: dict, *, reset: bool = False) -> dict:
         for t in book.qty:
             book.qty[t] = 0
             book.basis[t] = Decimal(0)
+    # The broker snapshot already reflects every corporate effect that took effect before
+    # it (e.g. a split): mark them applied so the ledger does not apply them again to the
+    # cloned quantities. Effects after the snapshot still apply as the replay advances.
+    from src.backtesting.ledger import dt as _dt
+    for effect in getattr(book, "rows", {}).get("corporate_effects", []) or []:
+        if _dt(effect["effective_at"]) <= asof:
+            book.applied.add(effect["id"])
     book.cash = Decimal(str(snapshot.get("cash") or 0))
     excluded = []
     for position in snapshot["positions"]:

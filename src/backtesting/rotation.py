@@ -5,6 +5,7 @@ from functools import wraps
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from src.backtesting.parity import STARTUP_PORTFOLIO
 from src.backtesting.spec import ROTATION_DEFAULTS, rotation_overrides
 
 
@@ -45,8 +46,12 @@ def install_rotation_policy(engine, spec, book, clock):
     derive_signature = inspect.signature(derive_decision_intents)
     funding_signature = inspect.signature(reconcile_funding)
 
+    # The first-cut exemption models the cash bootstrap of the native/radar replay. With
+    # arranque=cartera the first cut is a real portfolio, as in production, so policies apply.
+    exempt_first_cut = spec.get('startup') != STARTUP_PORTFOLIO
+
     def startup():
-        return clock() == datetime.fromisoformat(first_cut)
+        return exempt_first_cut and clock() == datetime.fromisoformat(first_cut)
 
     def since(ticker, side):
         for f in reversed(book.fills):

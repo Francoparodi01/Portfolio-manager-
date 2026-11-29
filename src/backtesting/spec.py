@@ -171,6 +171,9 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
     supplied = {key:(options[key].upper() if key=='radar_buy_tiers' else int(options[key]))
                 for key in ROTATION_DEFAULTS if key in options}
     if supplied:
+        if result.get('reanchor'):
+            # anclar=corte compares the engine against production; a policy would invalidate it.
+            raise ValueError('anclar=corte es un chequeo de paridad: no admite filtros del backtest.')
         result['rotation_overrides'] = supplied
         rotation_overrides(result)
     return result
