@@ -4103,25 +4103,39 @@ class PortfolioDatabase:
 
                 try:
                     async with self._pool.acquire() as conn:
-                        await conn.execute(
+                        # Un outcome ya guardado no se reescribe (los outcomes son la base del
+                        # holdout); solo se completan los horizontes que faltan. Si no falta
+                        # ninguno que se pueda calcular, no hay UPDATE: outcome_filled_at queda
+                        # como la primera vez y la fila no cuenta como actualizada.
+                        status = await conn.execute(
                             """
                             UPDATE decision_log SET
-                                outcome_5d        = COALESCE($2, outcome_5d),
-                                outcome_10d       = COALESCE($3, outcome_10d),
-                                outcome_20d       = COALESCE($4, outcome_20d),
-                                outcome_40d       = COALESCE($14, outcome_40d),
-                                was_correct       = COALESCE($5, was_correct),
+                                outcome_5d        = COALESCE(outcome_5d, $2),
+                                outcome_10d       = COALESCE(outcome_10d, $3),
+                                outcome_20d       = COALESCE(outcome_20d, $4),
+                                outcome_40d       = COALESCE(outcome_40d, $14),
+                                was_correct       = COALESCE(was_correct, $5),
                                 outcome_filled_at = NOW(),
                                 outcome_basis       = $6,
                                 outcome_basis_ratio = $7,
-                                next_executable_at     = COALESCE($8, next_executable_at),
-                                next_executable_price  = COALESCE($9, next_executable_price),
-                                executable_outcome_5d  = COALESCE($10, executable_outcome_5d),
-                                executable_outcome_10d = COALESCE($11, executable_outcome_10d),
-                                executable_outcome_20d = COALESCE($12, executable_outcome_20d),
-                                executable_outcome_40d = COALESCE($15, executable_outcome_40d),
-                                executable_was_correct = COALESCE($13, executable_was_correct)
+                                next_executable_at     = COALESCE(next_executable_at, $8),
+                                next_executable_price  = COALESCE(next_executable_price, $9),
+                                executable_outcome_5d  = COALESCE(executable_outcome_5d, $10),
+                                executable_outcome_10d = COALESCE(executable_outcome_10d, $11),
+                                executable_outcome_20d = COALESCE(executable_outcome_20d, $12),
+                                executable_outcome_40d = COALESCE(executable_outcome_40d, $15),
+                                executable_was_correct = COALESCE(executable_was_correct, $13)
                             WHERE id = $1
+                              AND (
+                                   (outcome_5d IS NULL AND $2::float8 IS NOT NULL)
+                                OR (outcome_10d IS NULL AND $3::float8 IS NOT NULL)
+                                OR (outcome_20d IS NULL AND $4::float8 IS NOT NULL)
+                                OR (outcome_40d IS NULL AND $14::float8 IS NOT NULL)
+                                OR (executable_outcome_5d IS NULL AND $10::float8 IS NOT NULL)
+                                OR (executable_outcome_10d IS NULL AND $11::float8 IS NOT NULL)
+                                OR (executable_outcome_20d IS NULL AND $12::float8 IS NOT NULL)
+                                OR (executable_outcome_40d IS NULL AND $15::float8 IS NOT NULL)
+                              )
                             """,
                             row["id"],
                             outcomes.get("outcome_5d"),
@@ -4139,8 +4153,10 @@ class PortfolioDatabase:
                             outcomes.get("outcome_40d"),
                             executable_outcomes.get("executable_outcome_40d"),
                         )
-                    updated += 1
-                    logger.debug(f"outcome actualizado: {ticker} id={row['id']} {outcomes}")
+                    # asyncpg devuelve "UPDATE <n>"; sin estado (dobles de test) se cuenta.
+                    if not isinstance(status, str) or not status.endswith(" 0"):
+                        updated += 1
+                        logger.debug(f"outcome actualizado: {ticker} id={row['id']} {outcomes}")
                 except Exception as e:
                     logger.warning(f"update_outcomes write error {ticker}: {e}")
 
