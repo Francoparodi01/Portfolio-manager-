@@ -100,6 +100,25 @@ class QueueAndReportTests(unittest.TestCase):
                 universe_membership=dict(count=80),candle_reads=[dict(rows=120)],valuation_after_interval=valuation))
         store.write(path/'replay'/'daily.json',[valuation])
         return path
+    def test_parity_cut_without_operable_data_keeps_run_evaluable(self):
+        import json
+        path=self.fixture()
+        job=json.loads((path/'job.json').read_text())
+        first=path/'replay'/'cut_001.json'
+        start=json.loads(first.read_text());start.update(start_portfolio=dict(nav_ars=3000000))
+        store.write(first,start)
+        gap=path/'replay'/'cut_002.json'
+        raw=json.loads(gap.read_text());raw.update(candle_reads=[],results=[])
+        store.write(gap,raw)
+        self.assertEqual(summarize(path,0)['status'],'NOT_EVALUABLE')  # sin paridad: hueco de cobertura
+        job['spec']['startup']='cartera';store.write(path/'job.json',job)
+        result=summarize(path,0)
+        self.assertEqual(result['status'],'COMPLETE')
+        self.assertEqual(result['no_operable_data_cuts'],1)
+        self.assertEqual(result['cuts'][1]['status'],'NO_OPERABLE_DATA')
+        self.assertTrue(any('sin datos operables' in a for a in result['alerts']))
+        raw.update(results=[dict(ticker='AAA')]);store.write(gap,raw)
+        self.assertEqual(summarize(path,0)['status'],'NOT_EVALUABLE')  # analizó sin velas: sigue siendo hueco
     def test_cycles_count_partial_sales_once_and_missing_horizons_null(self):
         path=self.fixture()
         fills=[dict(ticker='AMD',side='SELL',realized_pnl=p,position_after=q,filled_at=self.spec['asof'],fee_ars=0,slippage_ars=0) for p,q in [(20,3),(-5,0)]]
