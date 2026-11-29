@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from datetime import date, datetime
@@ -143,28 +144,60 @@ def _validate_parse_tree(query: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(relations))
 
 
-def _scoped_query(query: str, relations: tuple[str, ...], *, allow_legacy_null: bool, max_rows: int) -> str:
+AGENT_SQL_URL_ENV = "AGENT_SQL_DATABASE_URL"
+AGENT_SCHEMA = "agent_scope"
+
+
+def _scoped_query(query: str, relations: tuple[str, ...], *, allow_legacy_null: bool, max_rows: int,
+                  schema: str = "public") -> str:
     owner_predicate = "owner_chat_id = $1"
     if allow_legacy_null:
         owner_predicate = "(owner_chat_id = $1 OR owner_chat_id IS NULL)"
+    if schema not in ("public", AGENT_SCHEMA):
+        raise ValueError(f"unexpected schema {schema}")
     ctes = [
-        f"{table} AS (SELECT * FROM public.{table} WHERE {owner_predicate})"
+        f"{table} AS (SELECT * FROM {schema}.{table} WHERE {owner_predicate})"
         for table in relations
     ]
     return f"WITH {', '.join(ctes)} SELECT * FROM ({query}) AS agent_query LIMIT {int(max_rows)}"
 
 
+async def _explorer_connection(context: ToolContext):
+    """Connection for the explorer and the schema its relations live in.
+
+    Layer 2 (29/11/2026): with AGENT_SQL_DATABASE_URL the explorer connects as the
+    quantia_agent_ro role, which can only read agent_scope views filtered by the owner
+    bound to the role; the app refuses to answer for a chat the role is not bound to.
+    Without it, only layer 1 (parse tree + owner CTE) protects the query.
+    """
+    role_url = os.environ.get(AGENT_SQL_URL_ENV, "").strip()
+    if not role_url:
+        conn = await connect_read_only(read_only_dsn(context.database_url), command_timeout=30)
+        return conn, "public", "app_only"
+    conn = await connect_read_only(read_only_dsn(role_url), command_timeout=30)
+    try:
+        bound = await conn.fetchval(f"SELECT {AGENT_SCHEMA}.bound_owner()")
+    except BaseException:
+        await conn.close()
+        raise
+    if bound is None or int(bound) != int(context.owner_chat_id or 0):
+        await conn.close()
+        raise ToolValidationError("AGENT_DB_ROLE_OWNER_MISMATCH: the agent role is not bound to this chat")
+    return conn, AGENT_SCHEMA, "database_role"
+
+
 async def _inspect_catalog(context: ToolContext) -> dict[str, Any]:
-    conn = await connect_read_only(read_only_dsn(context.database_url), command_timeout=30)
+    conn, schema, db_scope = await _explorer_connection(context)
     try:
         rows = await conn.fetch(
             """
             SELECT table_name, column_name, data_type, ordinal_position
             FROM information_schema.columns
-            WHERE table_schema='public' AND table_name = ANY($1::text[])
+            WHERE table_schema=$2 AND table_name = ANY($1::text[])
             ORDER BY table_name, ordinal_position
             """,
             sorted(_ALLOWED_TABLES),
+            schema,
         )
     finally:
         await conn.close()
@@ -176,6 +209,7 @@ async def _inspect_catalog(context: ToolContext) -> dict[str, Any]:
     return {
         "schema_version": "quantia-agent-data-catalog-v1",
         "owner_scoped": True,
+        "db_scope": db_scope,
         "relations": {
             name: {"available": bool(columns), "columns": columns}
             for name, columns in tables.items()
@@ -219,13 +253,14 @@ def register_sql_explorer_tools(registry: ToolRegistry, context: ToolContext) ->
         relations: tuple[str, ...] = ()
         try:
             normalized, relations = validate_exploratory_sql(query)
+            conn, schema, db_scope = await _explorer_connection(context)
             wrapped = _scoped_query(
                 normalized,
                 relations,
                 allow_legacy_null=bool(context.legacy_single_owner),
                 max_rows=max_rows,
+                schema=schema,
             )
-            conn = await connect_read_only(read_only_dsn(context.database_url), command_timeout=30)
             try:
                 rows = await conn.fetch(wrapped, int(context.owner_chat_id or 0))
             finally:
@@ -236,6 +271,7 @@ def register_sql_explorer_tools(registry: ToolRegistry, context: ToolContext) ->
                 "status": "observed",
                 "purpose": purpose,
                 "owner_scoped": True,
+                "db_scope": db_scope,
                 "legacy_null_included": bool(context.legacy_single_owner),
                 "relations": list(relations),
                 "row_count": len(records),
