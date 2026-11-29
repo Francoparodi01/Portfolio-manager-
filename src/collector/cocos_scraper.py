@@ -645,11 +645,11 @@ class CocosCapitalScraper:
     def _portfolio_api_endpoint_kind(url: str) -> str | None:
         parsed = urlparse(url or "")
         path = parsed.path.rstrip("/").lower()
-        if not path.endswith("/api/portfolio") and not path.endswith("/api/portfolio/balance"):
-            return None
         if path.endswith("/api/portfolio/balance"):
             return "balance"
-        return "portfolio"
+        if path.endswith(("/api/portfolio", "/api/v2/portfolio")):
+            return "portfolio"
+        return None
 
     @classmethod
     def _select_portfolio_settlement(cls, holding: dict[str, Any]) -> dict[str, Any] | None:
@@ -677,6 +677,11 @@ class CocosCapitalScraper:
         payload: Any,
     ) -> tuple[list[Position], ConfidenceResult]:
         holdings = payload.get("holdings") if isinstance(payload, dict) else None
+        # Oct 2026: v2 returns historical and current instruments in `data`,
+        # with settlement valuations split by display currency.
+        is_v2 = isinstance(payload, dict) and "holdings" not in payload and isinstance(payload.get("data"), list)
+        if is_v2:
+            holdings = payload["data"]
         if not isinstance(holdings, list):
             checks = [
                 ("api_payload", False, 2.0),
@@ -697,6 +702,23 @@ class CocosCapitalScraper:
         for holding in holdings:
             if not isinstance(holding, dict):
                 continue
+            if is_v2:
+                if holding.get("domain") != "BROKER":
+                    continue
+                holding = {
+                    **holding,
+                    "type": holding.get("instrumentType"),
+                    # Every v2 valuation used below is explicitly in ARS.
+                    "currencyId": "ARS",
+                    "settlements": [
+                        {
+                            **settlement,
+                            "amount": (settlement.get("holdingValue") or {}).get("ars"),
+                        }
+                        for settlement in holding.get("settlements", [])
+                        if isinstance(settlement, dict)
+                    ],
+                }
 
             settlement = cls._select_portfolio_settlement(holding) or {}
             quantity = cls._decimal_from_any(settlement.get("quantity"))
@@ -789,7 +811,14 @@ class CocosCapitalScraper:
                 or cls._decimal_from_any(portfolio_payload.get("holdings_balance"))
             )
             cash_value = portfolio_payload.get("cash")
-            if isinstance(cash_value, dict):
+            if isinstance(cash_value, list):
+                if cash is None:
+                    for entry in cash_value:
+                        if isinstance(entry, dict) and entry.get("ticker") == "ARS":
+                            settlement = cls._select_portfolio_settlement(entry) or {}
+                            cash = cls._decimal_from_any(settlement.get("amount"))
+                            break
+            elif isinstance(cash_value, dict):
                 cash = (
                     cash
                     or cls._decimal_from_any(cash_value.get("amount"))
@@ -1282,7 +1311,7 @@ class CocosCapitalScraper:
                         "La sesion persistente vencio durante el refresh de portfolio"
                     )
                 await self._page.wait_for_load_state("domcontentloaded", timeout=60_000)
-                # Esperar al menos un assetWrapper (posición) — verificado Mar 2026
+                # Aceptar la tabla actual y la pantalla anterior, incluido cash-only.
                 await self._wait_for_portfolio_loaded(timeout=self._cfg.timeout_ms)
                 await self._page.wait_for_timeout(1_000)
 
@@ -1407,7 +1436,7 @@ class CocosCapitalScraper:
                     document.querySelectorAll("[class*='assetWrapper']").length > 0;
                 const hasPortfolioTable =
                     text.includes("Cantidad") &&
-                    text.includes("Importe") &&
+                    (text.includes("Importe") || text.includes("Total en cartera")) &&
                     text.includes("% Portfolio");
                 const hasCashOnlyEmptyState =
                     text.includes("Ir al mercado") &&

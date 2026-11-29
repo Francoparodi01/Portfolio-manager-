@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from src.collector.live_portfolio import build_live_portfolio, render_opening_portfolio_report
 from src.scheduler import runner
 
 
@@ -90,3 +91,34 @@ def test_opening_report_waits_for_market_refresh_and_keeps_freshness_guard(
         assert live["day_change_pct"] is None
         assert "APERTURA - PRECIOS AUN NO DISPONIBLES" in report
         assert "Movimiento cartera: <b>N/A</b>" in report
+
+
+@pytest.mark.parametrize("scraped_at, timestamp_label", [
+    ("2026-11-26T22:02:00Z", "26/11 19:02 ART"),
+    (datetime(2026, 11, 26, 22, 2, tzinfo=timezone.utc), "26/11 19:02 ART"),
+    (None, "NO VERIFICABLE"),
+    ("invalid", "NO VERIFICABLE"),
+    ("2026-11-26T22:02:00", "NO VERIFICABLE"),
+    (datetime(2026, 11, 26, 22, 2), "NO VERIFICABLE"),
+])
+def test_opening_report_shows_actual_snapshot_time_without_claiming_refresh(
+    scraped_at, timestamp_label
+):
+    live = build_live_portfolio(
+        {
+            "scraped_at": scraped_at,
+            "cash_ars": 50.0,
+            "positions": [{"ticker": "AMD", "quantity": 2, "current_price": 100.0}],
+        },
+        [],
+        generated_at=datetime(2026, 11, 27, 13, 45, tzinfo=timezone.utc),
+    )
+
+    report = render_opening_portfolio_report(
+        live, title="POST OPEN - PRECIOS INSUFICIENTES"
+    )
+
+    assert "Último snapshot disponible" in report
+    assert "Snapshot actualizado" not in report
+    assert f"Snapshot: <b>{timestamp_label}</b>" in report
+    assert "Precios de mercado: <b>0/1</b>" in report

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal
+
+import pytest
 
 from src.collector.cocos_scraper import CocosCapitalScraper
 from src.collector.data.models import PortfolioSnapshot
@@ -134,3 +137,65 @@ def test_portfolio_total_is_normalized_to_position_ledger_after_ui_change():
 
     assert float(total) == 452100.0
     assert float(cash) == 0.0
+
+
+def _v2_holding(ticker="NVDA", quantity=32, value=510400):
+    return {
+        "domain": "BROKER", "ticker": ticker, "instrumentType": "CEDEARS",
+        "currencyId": "ARS", "quantity": quantity,
+        "current": {"ars": {"lastPrice": 15950, "holdingValue": value}},
+        "settlements": [
+            {"period": "CI", "quantity": quantity, "holdingValue": {"ars": value, "usd": 329.35}},
+            {"period": "24hs", "quantity": quantity, "holdingValue": {"ars": value, "usd": 329.35}},
+        ],
+    }
+
+
+def test_v2_portfolio_preserves_ars_values_and_ignores_closed_positions():
+    active = _v2_holding()
+    closed = _v2_holding("AL30", 0, 0)
+    fractional = _v2_holding("ARSCABLE", 0.32, 495.902306648)
+    other_domain = {**_v2_holding("OTHER"), "domain": "WALLET"}
+    payload = {"data": [active, closed, fractional, other_domain]}
+    original = deepcopy(payload)
+    positions, confidence = CocosCapitalScraper._extract_positions_from_portfolio_api(payload)
+    assert payload == original
+    assert confidence.score == 1.0
+    assert confidence.expected_positions == 2
+    assert [p.ticker for p in positions] == ["NVDA", "ARSCABLE"]
+    assert positions[0].quantity == Decimal("32")
+    assert positions[0].current_price == Decimal("15950")
+    assert positions[0].market_value == Decimal("510400")
+    assert positions[1].quantity == Decimal("0.32")
+    assert positions[1].market_value == Decimal("495.902306648")
+
+
+def test_v2_portfolio_missing_ars_valuation_fails_confidence():
+    missing = _v2_holding("AMD")
+    for settlement in missing["settlements"]:
+        del settlement["holdingValue"]["ars"]
+    positions, confidence = CocosCapitalScraper._extract_positions_from_portfolio_api(
+        {"data": [_v2_holding(), missing]}
+    )
+    assert len(positions) == 1
+    assert confidence.is_acceptable(0.8) is False
+
+
+@pytest.mark.parametrize("cash", [0, 3384.14])
+def test_v2_cash_uses_only_ars(cash):
+    payload = {"data": [], "cash": [
+        {"ticker": "USD", "settlements": [{"period": "24hs", "amount": 999}]},
+        {"ticker": "ARS", "settlements": [{"period": "24hs", "amount": cash}]},
+    ]}
+    _, parsed_cash = CocosCapitalScraper._extract_totals_from_portfolio_api(payload, None)
+    assert parsed_cash == Decimal(str(cash))
+
+
+@pytest.mark.parametrize("path,kind", [
+    ("/api/v2/portfolio?period=MAX&include=costBasis,allocation,cash", "portfolio"),
+    ("/api/portfolio?currency=ARS&from=BROKER", "portfolio"),
+    ("/api/portfolio/balance?currency=ARS&period=MAX", "balance"),
+    ("/api/portfolio/history?period=MAX", None),
+])
+def test_portfolio_endpoint_versions(path, kind):
+    assert CocosCapitalScraper._portfolio_api_endpoint_kind("https://api.cocos.capital" + path) == kind
