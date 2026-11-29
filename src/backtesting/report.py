@@ -17,15 +17,43 @@ def read(path, default=None):
     return json.loads(path.read_text(encoding='utf8')) if path.exists() else default
 
 
+def effective_capital(spec: dict, start_portfolio: dict | None) -> float:
+    """Capital the returns are measured on.
+
+    arranque=cartera starts from the cloned real portfolio: its NAV is the base, not the
+    spec's initial_cash (unused in that mode). Without the clone it is not evaluable.
+    """
+    if spec.get('startup') == 'cartera':
+        if not start_portfolio or not start_portfolio.get('nav_ars'):
+            raise ValueError('PARITY_START_PORTFOLIO_MISSING')
+        return float(start_portfolio['nav_ars'])
+    return float(spec['initial_cash'])
+
+
+def startup_alert(spec: dict) -> str | None:
+    if spec.get('startup') == 'cartera':
+        return ('PARIDAD CON PRODUCCIÓN: parte de la cartera real del primer corte y corre /analisis_full con los '
+                'mismos flags que producción (sin radar). Sin compras desde efectivo.')
+    if spec.get('cash_start_policy'):
+        return ('Arranque desde efectivo habilitado SOLO en el backtest: candidatos elegibles del radar pasan por el '
+                'planner y sus guardas. No modifica el motor operativo.')
+    if spec.get('startup') == 'radar':
+        return ('VARIANTE EXPERIMENTAL: habilita candidatos del radar al iniciar sólo con efectivo. No es el '
+                'arranque nativo de producción.')
+    return None
+
+
 def summarize(path: Path, returncode: int) -> dict:
     spec = read(path/'job.json')['spec']
     directory = path/'replay'
     traces = []
     analyses = []
     cuts = []
+    start_portfolio = None
     # Do not retain hundreds of multi-megabyte native reports in worker memory.
     for file in sorted(directory.glob('cut_*.json')):
         raw=read(file)
+        start_portfolio = start_portfolio or raw.get('start_portfolio')
         plan=(raw.get('main_return') or {}).get('execution_plan') or raw.get('execution_plan')
         for cohort,key in [('cartera','results'),('universo','universe_results')]:
             for row in raw.get(key) or []:
@@ -64,7 +92,7 @@ def summarize(path: Path, returncode: int) -> dict:
     final = valid[-1].get('valuation_after_interval') if evaluable else None
     if daily and final and daily[-1]['asof'] >= final['asof']:
         final = daily[-1]
-    capital = float(spec['initial_cash'])
+    capital = effective_capital(spec, start_portfolio)
     nav = final['nav_ars'] if final else None
     peak = capital
     drawdown = 0.0
@@ -100,10 +128,9 @@ def summarize(path: Path, returncode: int) -> dict:
         'Eventos, sentimiento y ajustes dependen de registros con fechas verificables; las revisiones históricas pueden faltar.',
         'Earnings sin archivo completo e information coefficient sin reconstrucción: se usan los fallbacks del motor. LLM desactivado.',
     ]
-    if spec.get('cash_start_policy'):
-        alerts.insert(0, 'Arranque desde efectivo habilitado SOLO en el backtest: candidatos elegibles del radar pasan por el planner y sus guardas. No modifica el motor operativo.')
-    elif spec['startup'] == 'radar':
-        alerts.insert(0, 'VARIANTE EXPERIMENTAL: habilita candidatos del radar al iniciar sólo con efectivo. No es el arranque nativo de producción.')
+    startup = startup_alert(spec)
+    if startup:
+        alerts.insert(0, startup)
     if universe_gaps or candle_gaps:
         alerts.insert(0, f'Cobertura insuficiente: {universe_gaps} cortes sin universo y {candle_gaps} sin historial técnico mínimo. Resultado no evaluable.')
     if status == 'PARTIAL':
@@ -122,7 +149,7 @@ def summarize(path: Path, returncode: int) -> dict:
     benchmarks = dict(status='NOT_EVALUABLE', reason='Sin corrida evaluable o sin captura de precios.', daily=[])
     if evaluable and capture.get('observations'):
         try:
-            benchmarks = reference_curves(spec, capture['observations'], daily)
+            benchmarks = reference_curves(dict(spec, initial_cash=str(capital)), capture['observations'], daily)
         except Exception as exc:  # a reference must never discard a finished replay
             benchmarks = dict(status='NOT_EVALUABLE', reason='Error al calcular referencias: '+type(exc).__name__, daily=[])
     if benchmarks['status'] != 'COMPLETE' and evaluable:
@@ -149,8 +176,8 @@ def fmt(value, suffix=''):
 
 
 def reference_line(b):
-    if not b or b.get('status') != 'COMPLETE':
-        return ''
+    if not b or b.get('status') != 'COMPLETE' or not b.get('reference'):
+        return ''  # a single valuation day has no curve (reference None)
     return (f"{b['ticker']} comprado y mantenido: {fmt(b['reference']['return_pct'],'%')} · efectivo 0,00% · "
             f"bot vs {b['ticker']}: {fmt(b['excess_vs_reference_pp'],' pp')}\n")
 

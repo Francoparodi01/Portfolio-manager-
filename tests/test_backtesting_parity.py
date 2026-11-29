@@ -72,6 +72,23 @@ class Spec(unittest.TestCase):
         self.assertIn('Capital: cartera real al primer corte', describe(parse_spec('arranque=cartera', NOW)))
         self.assertIn('Capital ARS', describe(parse_spec('', NOW)))
 
+    def test_report_alert_matches_the_startup(self):
+        from src.backtesting.report import startup_alert
+        self.assertTrue(startup_alert(parse_spec('arranque=cartera', NOW)).startswith('PARIDAD CON PRODUCCIÓN'))
+        self.assertTrue(startup_alert(parse_spec('', NOW)).startswith('Arranque desde efectivo'))
+
+    def test_parity_returns_are_measured_on_the_cloned_nav(self):
+        from src.backtesting.report import effective_capital
+        spec = parse_spec('arranque=cartera', NOW)
+        self.assertEqual(effective_capital(spec, dict(nav_ars=2421928.35)), 2421928.35)
+        with self.assertRaisesRegex(ValueError, 'PARITY_START_PORTFOLIO_MISSING'):
+            effective_capital(spec, None)
+        self.assertEqual(effective_capital(parse_spec('', NOW), None), 3000000.0)
+
+    def test_single_day_reference_does_not_break_the_summary(self):
+        from src.backtesting.report import reference_line
+        self.assertEqual(reference_line(dict(status='COMPLETE', ticker='SPY', reference=None)), '')
+
     def test_unknown_startup_is_rejected(self):
         with self.assertRaises(ValueError):
             parse_spec('arranque=otro', NOW)
