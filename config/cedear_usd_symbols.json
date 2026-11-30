@@ -1,0 +1,39 @@
+{
+  "_nota": "Ticker BYMA/Cocos -> simbolo USD en yfinance, solo donde difieren. Editable a mano. Lo usan /rs, /amplitud, /scan y /comparar (solo lectura). Un ticker que no esta aca y no cotiza igual en EE.UU. queda sin RS (NULL con motivo), nunca con un valor inventado.",
+  "map": {
+    "AKO.B": "AKO-B",
+    "BA.C": "BAC",
+    "BAS": "BASFY",
+    "BAYN": "BAYRY",
+    "BBV": "BBVA",
+    "CAJ": "CAJPY",
+    "DISN": "DIS",
+    "DTEA": "DTEGY",
+    "ENI": "E",
+    "EOAN": "EONGY",
+    "FORD": "F",
+    "KOFM": "KOF",
+    "NOKA": "NOK",
+    "NSAN": "NSANY",
+    "PKS": "PKX",
+    "TEFO": "TEF",
+    "TRVV": "TRV",
+    "VALE3": "VALE",
+    "VISA": "V",
+    "VIVT3": "VIV",
+    "XROX": "XRX"
+  },
+  "sin_subyacente": {
+    "AUY": "Yamana Gold: adquirida, sin cotizacion en EE.UU.",
+    "CS": "Credit Suisse: absorbida por UBS",
+    "DESP": "Despegar: adquirida, sin cotizacion en EE.UU.",
+    "HA": "Hawaiian Holdings: adquirida",
+    "LKOD": "Lukoil: sin cotizacion por sanciones",
+    "MBT": "MTS: deslistada en EE.UU.",
+    "MERV": "indice Merval, no es una accion",
+    "OGZD": "Gazprom: sin cotizacion por sanciones",
+    "SNP": "Sinopec: ADR deslistado",
+    "US": "US Steel: adquirida",
+    "WBA": "Walgreens: dejo de cotizar"
+  }
+}

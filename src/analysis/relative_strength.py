@@ -17,7 +17,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from functools import lru_cache
 import json
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
@@ -76,6 +78,20 @@ FetchFn = Callable[[Iterable[str], str], pd.DataFrame]
 
 # --------------------------------------------------------------------------- símbolos
 
+CEDEAR_SYMBOLS_PATH = Path(__file__).resolve().parents[2] / "config" / "cedear_usd_symbols.json"
+
+
+@lru_cache(maxsize=1)
+def cedear_symbol_config() -> tuple[dict[str, str], dict[str, str]]:
+    """(mapa BYMA→USD, {ticker: motivo sin subyacente}) desde config; vacío si no existe."""
+    try:
+        raw = json.loads(CEDEAR_SYMBOLS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, {}
+    mapping = {str(k).upper(): str(v).upper() for k, v in (raw.get("map") or {}).items() if k and v}
+    missing = {str(k).upper(): str(v) for k, v in (raw.get("sin_subyacente") or {}).items() if k}
+    return mapping, missing
+
 
 def usd_symbol_for(ticker: str, asset_type: str | None) -> tuple[str | None, str | None]:
     """Devuelve (símbolo USD, motivo si no hay)."""
@@ -83,6 +99,11 @@ def usd_symbol_for(ticker: str, asset_type: str | None) -> tuple[str | None, str
     kind = str(asset_type or "").upper().strip()
     if not t:
         return None, REASON_NO_USD_DATA
+    mapping, missing = cedear_symbol_config()
+    if t in missing:
+        return None, f"sin subyacente USD ({missing[t]})"
+    if t in mapping:
+        return mapping[t], None
     if "CEDEAR" in kind or kind in ("ETF", "STOCK", "COMMON_STOCK"):
         return underlying_map().get(t, t), None
     if "ACCION" in kind:
@@ -479,8 +500,14 @@ def _esc(value: Any) -> str:
     return escape(str(value), quote=False)
 
 
+def signed_int(value: float) -> str:
+    """Entero con signo sin '-0' ni '+0': un delta que redondea a 0 se muestra como 0."""
+    n = int(round(value))
+    return "0" if n == 0 else f"{n:+d}"
+
+
 def _fmt_rs(row: TickerRS) -> str:
-    delta = "" if row.rs_delta_1w is None else f" ({row.rs_delta_1w:+.0f})"
+    delta = "" if row.rs_delta_1w is None else f" ({signed_int(row.rs_delta_1w)})"
     alias = f" [{_esc(row.usd_symbol)}]" if row.usd_symbol and row.usd_symbol != row.ticker else ""
     return f"<b>{_esc(row.ticker)}</b>{alias} RS {row.rs:.0f}{delta}"
 

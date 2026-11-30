@@ -304,3 +304,41 @@ def test_bot_registers_rs_without_changing_native_menu():
     assert "<code>/rs</code>" in help_text and len(help_text) < 4096
     source = (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
     assert 'CommandHandler("rs",' in source
+
+
+# ---------------------------------------------------------------- mapeo CEDEAR -> USD (config)
+
+
+def test_cedear_config_maps_known_tickers_and_explains_missing():
+    rsmod.cedear_symbol_config.cache_clear()
+    assert usd_symbol_for("DISN", "CEDEARS") == ("DIS", None)
+    assert usd_symbol_for("BA.C", "ACCIONES") == ("BAC", None)      # el mapa aplica a cualquier tipo
+    assert usd_symbol_for("AKO.B", "CEDEARS") == ("AKO-B", None)
+    sym, reason = usd_symbol_for("CS", "CEDEARS")
+    assert sym is None and "UBS" in reason
+    assert usd_symbol_for("NVDA", "CEDEARS") == ("NVDA", None)        # sin entrada: mismo ticker
+
+
+def test_cedear_config_file_is_consistent():
+    import json
+
+    raw = json.loads((ROOT / "config/cedear_usd_symbols.json").read_text(encoding="utf-8"))
+    mapping, missing = raw["map"], raw["sin_subyacente"]
+    assert mapping and missing and not set(mapping) & set(missing)
+    assert all(k == k.upper() and v and v == v.upper() for k, v in mapping.items())
+    assert all(isinstance(v, str) and v for v in missing.values())
+
+
+def test_missing_cedear_config_falls_back_safely(monkeypatch, tmp_path):
+    monkeypatch.setattr(rsmod, "CEDEAR_SYMBOLS_PATH", tmp_path / "no_existe.json")
+    rsmod.cedear_symbol_config.cache_clear()
+    try:
+        assert usd_symbol_for("DISN", "CEDEARS") == ("DISN", None)
+        assert usd_symbol_for("YPFD", "ACCIONES") == ("YPF", None)
+    finally:
+        rsmod.cedear_symbol_config.cache_clear()
+
+
+@pytest.mark.parametrize(("v", "txt"), [(-0.4, "0"), (0.4, "0"), (-0.6, "-1"), (3.2, "+3"), (-11.0, "-11")])
+def test_signed_int_never_prints_minus_zero(v, txt):
+    assert rsmod.signed_int(v) == txt
