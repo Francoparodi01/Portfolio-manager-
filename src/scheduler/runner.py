@@ -2067,6 +2067,37 @@ async def run_issuer_event_ingestion_job() -> None:
         logger.warning("issuer_event_ingestion fallo no critico: %s", exc, exc_info=True)
 
 
+MARKET_BREADTH_LEDGER_ENABLED = os.getenv("MARKET_BREADTH_LEDGER_ENABLED", "false").lower() == "true"
+
+
+async def run_market_breadth_job() -> None:
+    """Guarda la amplitud diaria (market_breadth_daily); solo lectura, sin mensaje ni efecto en planes."""
+    if not MARKET_BREADTH_LEDGER_ENABLED:
+        logger.debug("market_breadth omitido: disabled")
+        return
+    if not _is_business_day():
+        logger.info("market_breadth omitido: %s", market_closed_reason() or "mercado cerrado")
+        return
+    cmd = [sys.executable, "scripts/run_market_breadth.py", "--no-telegram"]
+    logger.info("market_breadth iniciando: %s", " ".join(cmd))
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=600)
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            logger.warning("market_breadth fallo rc=%s stderr=%s", proc.returncode, err[-1600:])
+            return
+        logger.info("market_breadth OK")
+    except asyncio.TimeoutError:
+        logger.warning("market_breadth timeout")
+    except Exception as exc:
+        logger.warning("market_breadth fallo no critico: %s", exc, exc_info=True)
+
+
 async def run_thesis_shadow_job() -> None:
     """Persist independent forecasts without touching plans or orders."""
     if not THESIS_SHADOW_ENABLED:
@@ -3860,6 +3891,17 @@ async def _scheduler_main() -> None:
             _business_day_cron(hour=17, minute=18),
             id="thesis_shadow",
             name="Independent thesis shadow 17:18 ART",
+            misfire_grace_time=900,
+            max_instances=1,
+            replace_existing=True,
+        )
+    if MARKET_BREADTH_LEDGER_ENABLED:
+        # Después del cierre de EE.UU. (18:00 ART) para que la última rueda USD sea la de hoy.
+        scheduler.add_job(
+            run_market_breadth_job,
+            _business_day_cron(hour=18, minute=20),
+            id="market_breadth_daily",
+            name="Market breadth ledger 18:20 ART",
             misfire_grace_time=900,
             max_instances=1,
             replace_existing=True,

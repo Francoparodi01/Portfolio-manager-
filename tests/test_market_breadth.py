@@ -220,3 +220,44 @@ def test_bot_registers_amplitud_and_keeps_mercado():
     source = (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
     assert 'CommandHandler("amplitud",' in source
     assert 'CommandHandler("mercado",          market_context_handler)' in source
+
+
+# ---------------------------------------------------------------- job diario (flag apagado por defecto)
+
+
+def test_market_breadth_job_flag_defaults_off():
+    source = (ROOT / "src/scheduler/runner.py").read_text(encoding="utf-8")
+    assert 'os.getenv("MARKET_BREADTH_LEDGER_ENABLED", "false")' in source
+
+
+def test_market_breadth_job_skips_when_disabled(monkeypatch):
+    from src.scheduler import runner
+
+    async def boom(*a, **k):
+        raise AssertionError("no debería lanzar el script")
+
+    monkeypatch.setattr(runner, "MARKET_BREADTH_LEDGER_ENABLED", False)
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", boom)
+    asyncio.run(runner.run_market_breadth_job())
+
+
+def test_market_breadth_job_runs_script_without_telegram(monkeypatch):
+    from src.scheduler import runner
+
+    calls = []
+
+    class _Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_exec(*cmd, **kw):
+        calls.append(cmd)
+        return _Proc()
+
+    monkeypatch.setattr(runner, "MARKET_BREADTH_LEDGER_ENABLED", True)
+    monkeypatch.setattr(runner, "_is_business_day", lambda *a, **k: True)
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(runner.run_market_breadth_job())
+    assert len(calls) == 1 and calls[0][1:] == ("scripts/run_market_breadth.py", "--no-telegram")
