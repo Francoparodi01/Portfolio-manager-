@@ -34,6 +34,7 @@ from src.analysis.relative_strength import (
     RS_BENCHMARK,
     compute_rs_panel,
     fit_lines,
+    signed_int,
     usd_symbol_for,
 )
 
@@ -280,7 +281,7 @@ def run_scan(kind: str, feats: Mapping[str, Features], closes: pd.DataFrame | No
         for sym, f in feats.items():
             w, m = week.get(sym), month.get(sym)
             if w and m and w.rs_delta_1w is not None and m.rs_delta_1w is not None and m.rs_delta_1w > 0 and w.rs_delta_1w > 0:
-                hits.append(ScanHit(sym, w.rs_delta_1w, f"RS {w.rs:.0f} · Δ sem {w.rs_delta_1w:+.0f} · Δ mes {m.rs_delta_1w:+.0f}", f))
+                hits.append(ScanHit(sym, w.rs_delta_1w, f"RS {w.rs:.0f} · Δ sem {signed_int(w.rs_delta_1w)} · Δ mes {signed_int(m.rs_delta_1w)}", f))
     hits.sort(key=lambda h: (-h.metric, h.symbol))
     return hits[:SCAN_TOP_N]
 
