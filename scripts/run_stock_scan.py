@@ -23,8 +23,11 @@ from src.analysis.stock_scans import (
     fetch_ohlcv_yfinance,
     load_earnings_warnings,
     local_names,
+    render_breakouts,
     render_scan,
     run_scan,
+    scan_breakouts,
+    validate_breakout_sessions,
 )
 from src.core.logger import get_logger
 
@@ -38,7 +41,7 @@ def _ledger_owner(cli_owner: int | None, cfg) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
-async def run(kind: str, *, owner_chat_id: int | None) -> str:
+async def run(kind: str, *, owner_chat_id: int | None, ruedas: int | None = None) -> str:
     from src.collector.db import PortfolioDatabase
     from src.core.config import get_config
 
@@ -51,7 +54,13 @@ async def run(kind: str, *, owner_chat_id: int | None) -> str:
         symbols = usd_symbols(assets)
         ohlcv = fetch_ohlcv_yfinance(symbols | {RS_BENCHMARK}, SCAN_HISTORY_PERIOD)
         feats = features_panel(ohlcv, symbols)
-        hits = run_scan(kind, feats, ohlcv["Close"])
+        breakouts = None
+        if kind == "rupturas":
+            windows = (ruedas,) if ruedas else None
+            breakouts = scan_breakouts(feats, ohlcv["Close"], **({"windows": windows} if windows else {}))
+            hits = [h for _, group in breakouts.groups for h in group]
+        else:
+            hits = run_scan(kind, feats, ohlcv["Close"])
         names = local_names(assets)
         tickers = sorted({t for h in hits for t in (*names.get(h.symbol, []), h.symbol)})
         try:
@@ -60,6 +69,8 @@ async def run(kind: str, *, owner_chat_id: int | None) -> str:
             logger.warning("scan sin earnings: %s", type(exc).__name__)
             earnings = {}
         as_of = max((f.as_of for f in feats.values()), default=None)
+        if breakouts is not None:
+            return render_breakouts(breakouts, names=names, earnings=earnings, as_of=as_of, universe_count=len(feats))
         return render_scan(kind, hits, names=names, earnings=earnings, as_of=as_of, universe_count=len(feats))
     finally:
         await db.close()
@@ -69,9 +80,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Scanners de solo lectura sobre el universo del radar")
     ap.add_argument("tipo", choices=SCAN_TYPES)
     ap.add_argument("--owner-chat-id", type=int, default=None)
+    ap.add_argument("--ruedas", type=int, default=None, help="Solo rupturas: una ventana de N ruedas (10 a 120)")
     ap.add_argument("--no-telegram", action="store_true")
     args = ap.parse_args()
-    report = asyncio.run(run(args.tipo, owner_chat_id=args.owner_chat_id))
+    if args.ruedas is not None:
+        if args.tipo != "rupturas":
+            ap.error("--ruedas solo aplica a rupturas")
+        try:
+            validate_breakout_sessions(args.ruedas)
+        except ValueError as exc:
+            ap.error(str(exc))
+    report = asyncio.run(run(args.tipo, owner_chat_id=args.owner_chat_id, ruedas=args.ruedas))
     print(report)
     if not args.no_telegram:
         from src.collector.notifier import TelegramNotifier

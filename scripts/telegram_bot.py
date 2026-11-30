@@ -874,7 +874,7 @@ def help_text() -> str:
         "<code>/ticker NVDA</code>: análisis técnico y gráfico por acción.\n"
         "<code>/rs</code>: fuerza relativa vs SPY de la cartera, en USD (lectura).\n"
         "<code>/amplitud</code>: amplitud del universo del radar y semáforo (lectura).\n"
-        "<code>/scan rupturas</code>: scanners (rupturas, pullback200, rs, volumen, acumulacion; lectura).\n"
+        "<code>/scan rupturas</code>: scanners (rupturas 55/20 o <code>ruedas=N</code>, pullback200, rs, volumen, acumulacion; lectura).\n"
         "<code>/comparar NVDA AMD</code>: dos acciones lado a lado: RS, tendencia, extensión y setup (lectura).\n"
         "<code>/mercado</code>: contexto de mercado y noticias.\n"
         "\n<b>Radar y shadow</b>\n"
@@ -3253,7 +3253,11 @@ async def market_breadth_handler(update: Update, context: ContextTypes.DEFAULT_T
 
 
 SCAN_TYPES_BOT = ("rupturas", "pullback200", "rs", "volumen", "acumulacion")
-SCAN_USAGE = "Uso: <code>/scan " + " | ".join(SCAN_TYPES_BOT) + "</code>"
+SCAN_USAGE = (
+    "Uso: <code>/scan " + " | ".join(SCAN_TYPES_BOT) + "</code>\n"
+    "Rupturas con otra ventana: <code>/scan rupturas ruedas=30</code> (entre 10 y 120)"
+)
+SCAN_RUEDAS_RE = re.compile(r"^ruedas=(\d{1,3})$")
 
 
 async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -3262,13 +3266,23 @@ async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     chat_id = update.effective_chat.id
     args = [a.strip().lower() for a in (getattr(context, "args", None) or []) if a.strip()]
-    if len(args) != 1 or args[0] not in SCAN_TYPES_BOT:
+    extra: list[str] = []
+    if len(args) == 2 and args[0] == "rupturas" and SCAN_RUEDAS_RE.match(args[1]):
+        ruedas = int(SCAN_RUEDAS_RE.match(args[1]).group(1))
+        if 10 <= ruedas <= 120:
+            extra = ["--ruedas", str(ruedas)]
+        else:
+            args = []
+    elif len(args) != 1:
+        args = []
+    if not args or args[0] not in SCAN_TYPES_BOT:
         await send_text(context, chat_id, SCAN_USAGE)
         return
     await answer_loading(update, f"🔎 Corriendo scan {args[0]}...")
     report = await run_python_script(
         "scripts/run_stock_scan.py",
         args[0],
+        *extra,
         "--no-telegram",
         *_owner_cli_args(chat_id),
         timeout=300,
