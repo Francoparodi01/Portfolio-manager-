@@ -872,6 +872,7 @@ def help_text() -> str:
         "<code>/analisis_debug</code>: diagnóstico técnico sin guardar.\n"
         "<code>/events</code>: próximos balances de la cartera.\n"
         "<code>/ticker NVDA</code>: análisis técnico y gráfico por acción.\n"
+        "<code>/rs</code>: fuerza relativa vs SPY de la cartera, en USD (lectura).\n"
         "<code>/mercado</code>: contexto de mercado y noticias.\n"
         "\n<b>Radar y shadow</b>\n"
         "<code>/radar</code>: selección compacta de oportunidades experimentales.\n"
@@ -3216,6 +3217,21 @@ async def market_context_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> Non
 async def upcoming_events_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     await _dispatch_command(u, c, "upcoming_events")
 
+
+async def relative_strength_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/rs: RS 63 ruedas vs SPY de la cartera en USD, delta semanal y cuadrante; solo lectura."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    await answer_loading(update, "📈 Calculando fuerza relativa vs SPY...")
+    report = await run_python_script(
+        "scripts/run_relative_strength.py",
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=240,
+    )
+    await send_text(context, chat_id, report)
+
 async def ticker_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     args = list(getattr(c, "args", None) or [])
     if not args:
@@ -4021,6 +4037,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("auditoria",        unified_audit_handler))
     app.add_handler(CommandHandler("cartera_sombra",   shadow_portfolio_handler))
     app.add_handler(CommandHandler("rotacion",         sector_rotation_handler))
+    app.add_handler(CommandHandler("rs",               relative_strength_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))
     app.add_handler(CommandHandler("fondo",            fund_shadow_handler))
