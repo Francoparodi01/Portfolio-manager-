@@ -874,6 +874,7 @@ def help_text() -> str:
         "<code>/ticker NVDA</code>: análisis técnico y gráfico por acción.\n"
         "<code>/rs</code>: fuerza relativa vs SPY de la cartera, en USD (lectura).\n"
         "<code>/amplitud</code>: amplitud del universo del radar y semáforo (lectura).\n"
+        "<code>/scan rupturas</code>: scanners (rupturas, pullback200, rs, volumen, acumulacion; lectura).\n"
         "<code>/mercado</code>: contexto de mercado y noticias.\n"
         "\n<b>Radar y shadow</b>\n"
         "<code>/radar</code>: selección compacta de oportunidades experimentales.\n"
@@ -3248,6 +3249,30 @@ async def market_breadth_handler(update: Update, context: ContextTypes.DEFAULT_T
     )
     await send_text(context, chat_id, report)
 
+
+SCAN_TYPES_BOT = ("rupturas", "pullback200", "rs", "volumen", "acumulacion")
+SCAN_USAGE = "Uso: <code>/scan " + " | ".join(SCAN_TYPES_BOT) + "</code>"
+
+
+async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/scan <tipo>: 5 nombres por scanner sobre el universo del radar; solo lectura."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    args = [a.strip().lower() for a in (getattr(context, "args", None) or []) if a.strip()]
+    if len(args) != 1 or args[0] not in SCAN_TYPES_BOT:
+        await send_text(context, chat_id, SCAN_USAGE)
+        return
+    await answer_loading(update, f"🔎 Corriendo scan {args[0]}...")
+    report = await run_python_script(
+        "scripts/run_stock_scan.py",
+        args[0],
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=300,
+    )
+    await send_text(context, chat_id, report)
+
 async def ticker_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     args = list(getattr(c, "args", None) or [])
     if not args:
@@ -4055,6 +4080,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("rotacion",         sector_rotation_handler))
     app.add_handler(CommandHandler("rs",               relative_strength_handler))
     app.add_handler(CommandHandler("amplitud",         market_breadth_handler))
+    app.add_handler(CommandHandler("scan",             stock_scan_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))
     app.add_handler(CommandHandler("fondo",            fund_shadow_handler))
