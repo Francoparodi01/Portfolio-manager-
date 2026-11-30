@@ -1309,6 +1309,34 @@ async def run_post_open_portfolio_report(run_type: str = "10:45_POST_OPEN_PORTFO
     return result
 
 
+WEEKLY_RADAR_SCORECARD_ENABLED = os.getenv("WEEKLY_RADAR_SCORECARD_ENABLED", "false").lower() == "true"
+
+
+async def run_weekly_scorecard_job() -> None:
+    """Viernes: manda /semana por Telegram (solo lectura del Discovery Ledger)."""
+    if not WEEKLY_RADAR_SCORECARD_ENABLED:
+        logger.debug("weekly_scorecard omitido: disabled")
+        return
+    cmd = [sys.executable, "scripts/run_weekly_scorecard.py"]
+    logger.info("weekly_scorecard iniciando: %s", " ".join(cmd))
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            logger.warning("weekly_scorecard fallo rc=%s stderr=%s", proc.returncode, err[-1600:])
+            return
+        logger.info("weekly_scorecard OK")
+    except asyncio.TimeoutError:
+        logger.warning("weekly_scorecard timeout")
+    except Exception as exc:
+        logger.warning("weekly_scorecard fallo no critico: %s", exc, exc_info=True)
+
+
 async def run_update_outcomes() -> None:
     """Actualiza outcomes de decisiones pasadas. Solo DB, sin scraper."""
     if not _is_business_day():
@@ -3934,6 +3962,17 @@ async def _scheduler_main() -> None:
         misfire_grace_time=600,
         replace_existing=True,
     )
+    if WEEKLY_RADAR_SCORECARD_ENABLED:
+        # Después de update_outcomes (21:30): el outcome a 5 ruedas del viernes anterior ya está resuelto.
+        scheduler.add_job(
+            run_weekly_scorecard_job,
+            CronTrigger(day_of_week="fri", hour=21, minute=50, timezone=TIMEZONE),
+            id="weekly_radar_scorecard",
+            name="Weekly radar scorecard Fri 21:50 ART",
+            misfire_grace_time=1800,
+            max_instances=1,
+            replace_existing=True,
+        )
     if LEARNING_SHADOW_ENABLED:
         scheduler.add_job(
             run_learning_shadow_job,
