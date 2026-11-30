@@ -173,6 +173,10 @@ def compute_breadth(
     )
 
 
+def _dec(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
 def traffic_light(b: Breadth, *, vix: float | None, regime: str | None) -> tuple[str, list[str]]:
     """Devuelve (color, motivos). Reglas fijas en las constantes del módulo."""
     p50, p200 = b.pct_above_sma50, b.pct_above_ema200
@@ -184,7 +188,7 @@ def traffic_light(b: Breadth, *, vix: float | None, regime: str | None) -> tuple
     if p50 < RED_MAX_PCT_SMA50:
         red.append(f"% sobre SMA50 {p50:.0f} < {RED_MAX_PCT_SMA50:.0f}")
     if vix is not None and vix > RED_MIN_VIX:
-        red.append(f"VIX {vix:.1f} > {RED_MIN_VIX:.0f}")
+        red.append(f"VIX {_dec(vix)} > {RED_MIN_VIX:.0f}")
     if red:
         return RED, red
     missing: list[str] = []
@@ -196,7 +200,7 @@ def traffic_light(b: Breadth, *, vix: float | None, regime: str | None) -> tuple
     if vix is None:
         missing.append("sin VIX")
     elif vix > GREEN_MAX_VIX:
-        fails.append(f"VIX {vix:.1f} > {GREEN_MAX_VIX:.0f}")
+        fails.append(f"VIX {_dec(vix)} > {GREEN_MAX_VIX:.0f}")
     if not regime:
         missing.append("sin régimen")
     elif regime == RISK_OFF:
@@ -326,10 +330,6 @@ class MarketBreadthStore:
 # --------------------------------------------------------------------------- Telegram
 
 
-def _dec(value: float) -> str:
-    return f"{value:.1f}".replace(".", ",")
-
-
 def _pct_line(label: str, num: int, den: int, pct: float | None) -> str:
     if pct is None:
         return f"• {label}: s/d (n={den})"
@@ -361,7 +361,7 @@ def render_breadth_report(
     ]
     if b.leaders_volume:
         lines.append(f"  <i>mayor volumen relativo: {escape(', '.join(b.leaders_volume))}</i>")
-    vix_txt = f"{vix:.1f}" if vix is not None else "s/d"
+    vix_txt = _dec(vix) if vix is not None else "s/d"
     lines.append(f"• VIX {vix_txt} · régimen {escape(regime or 's/d')}")
     footer = ["", "<i>Reglas del semáforo:</i>", *[f"<i>{escape(r)}</i>" for r in LIGHT_RULES]]
     if saved is not None:

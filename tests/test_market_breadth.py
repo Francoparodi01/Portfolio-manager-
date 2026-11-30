@@ -139,7 +139,7 @@ def test_render_breadth_report_html_length_and_disclaimer():
     light, reasons = traffic_light(b, vix=22.0, regime="neutral")
     text = render_breadth_report(b, vix=22.0, regime="neu<tral", light=light, reasons=reasons, saved=1)
     assert len(text) < 4096
-    assert "Semáforo: amarillo" in text and "VIX 22.0 &gt; 20" in text
+    assert "Semáforo: amarillo" in text and "VIX 22,0 &gt; 20" in text
     assert "Sobre SMA50: <b>60%</b> (60/100)" in text and "RS &gt; 70: <b>30</b> de 100" in text
     assert "1,5×" in text and "A&lt;B" in text and "neu&lt;tral" in text
     assert "Reglas del semáforo" in text and "Lectura, no recomendación; no cambia planes." in text
