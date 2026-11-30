@@ -1,6 +1,8 @@
 """Tests deterministas (sin red ni DB) de /scan y de los indicadores compartidos con /comparar."""
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -269,7 +271,7 @@ def test_render_breakouts_blocks_discarded_and_html():
     text = sc.render_breakouts(res, names={"REB": ["RE<B"]}, earnings={"B20": date(2026, 12, 3)},
                                as_of=date(2026, 11, 27), universe_count=len(feats))
     assert text.index("Máximo de 55 ruedas") < text.index("Máximo de 20 ruedas (sin llegar al de 55)")
-    assert "Descartadas por estar debajo de la SMA50" in text and "RE&lt;B" in text
+    assert "Descartadas por no superar la SMA50" in text and "RE&lt;B" in text
     assert "⚠️ balance 03/12" in text and "/scan rupturas ruedas=N" in text
     assert "Lectura, no recomendación; no cambia planes." in text and len(text) < 4096
     ok, errors = validate_telegram_html(text)
@@ -294,3 +296,73 @@ def test_bot_scan_accepts_ruedas_only_for_rupturas():
     assert 'args[0] == "rupturas" and SCAN_RUEDAS_RE.match(args[1])' in src
     assert "10 <= ruedas <= 120" in src
     assert (sc.BREAKOUT_MIN_SESSIONS, sc.BREAKOUT_MAX_SESSIONS) == (10, 120)   # mismos límites que el bot
+
+
+def test_breakouts_missing_sma50_is_not_reported_as_below_trend():
+    index = pd.bdate_range("2026-10-01", periods=30)
+    closes = pd.DataFrame({"SPY": np.arange(30) + 500.0, "SHORT": np.arange(30) + 100.0}, index=index)
+    volume = pd.DataFrame(1000.0, index=index, columns=closes.columns)
+    volume.loc[index[-1], "SHORT"] = 2000.0
+    feats = features_panel({"Close": closes, "Volume": volume}, ["SHORT"])
+    assert feats["SHORT"].sma50 is None
+    result = sc.scan_breakouts(feats, closes)
+    assert all(not group for _, group in result.groups)
+    assert [h.symbol for h in result.below_trend] == ["SHORT"]
+    text = sc.render_breakouts(result, names={}, earnings={}, as_of=index[-1].date(), universe_count=1)
+    assert "Sin SMA50 disponible; tendencia no evaluable: 1" in text
+    assert "Descartadas por no superar" not in text and "debajo" not in text
+    assert validate_telegram_html(text)[0]
+
+
+def test_breakouts_price_equal_to_sma50_is_excluded_without_claiming_below():
+    o, feats = _breakout_universe()
+    feature = replace(feats["B20"], sma50=feats["B20"].close)
+    result = sc.scan_breakouts({"B20": feature}, o["Close"])
+    assert all(not group for _, group in result.groups)
+    assert [h.symbol for h in result.below_trend] == ["B20"]
+    text = sc.render_breakouts(result, names={}, earnings={}, as_of=feature.as_of, universe_count=1)
+    assert "Descartadas por no superar la SMA50: 1" in text
+    assert "debajo" not in text and "no evaluable" not in text
+
+
+@pytest.mark.parametrize("args,expected_extra", [
+    (["rupturas"], []),
+    (["rupturas", "ruedas=10"], ["--ruedas", "10"]),
+    (["rupturas", "ruedas=30"], ["--ruedas", "30"]),
+    (["rupturas", "ruedas=120"], ["--ruedas", "120"]),
+    (["rupturas", "ruedas=9"], None),
+    (["rupturas", "ruedas=121"], None),
+    (["rupturas", "ruedas=abc"], None),
+    (["volumen", "ruedas=30"], None),
+    (["rupturas", "ruedas=20", "ruedas=30"], None),
+])
+def test_bot_scan_dispatches_valid_windows_and_rejects_invalid_input(monkeypatch, args, expected_extra):
+    import scripts.telegram_bot as bot
+
+    calls, messages = [], []
+
+    async def allowed(*_):
+        return True
+
+    async def loading(*_):
+        pass
+
+    async def run_script(*argv, **kwargs):
+        calls.append((argv, kwargs))
+        return "scan result"
+
+    async def send(_, chat_id, message):
+        assert chat_id == 123
+        messages.append(message)
+
+    monkeypatch.setattr(bot, "ensure_allowed_chat", allowed)
+    monkeypatch.setattr(bot, "answer_loading", loading)
+    monkeypatch.setattr(bot, "run_python_script", run_script)
+    monkeypatch.setattr(bot, "send_text", send)
+    monkeypatch.setattr(bot, "_multiuser_enabled", lambda: True)
+    asyncio.run(bot.stock_scan_handler(SimpleNamespace(effective_chat=SimpleNamespace(id=123)), SimpleNamespace(args=args)))
+    if expected_extra is None:
+        assert calls == [] and messages == [bot.SCAN_USAGE]
+    else:
+        assert calls == [(("scripts/run_stock_scan.py", "rupturas", *expected_extra, "--no-telegram", "--owner-chat-id", "123"), {"timeout": 300})]
+        assert messages == ["scan result"]

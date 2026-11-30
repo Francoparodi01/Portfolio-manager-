@@ -438,11 +438,17 @@ def render_breakouts(
         if not hits:
             lines.append("Ninguna.")
         lines.extend(_hit_line(i, h, names, earnings) for i, h in enumerate(hits, start=1))
-    if result.below_trend:
-        shown = ", ".join(display_name(h.symbol, names) for h in result.below_trend[:SCAN_TOP_N])
-        extra = len(result.below_trend) - SCAN_TOP_N
+    excluded_groups = (
+        ([h for h in result.below_trend if h.features.sma50 is not None], "Descartadas por no superar la SMA50"),
+        ([h for h in result.below_trend if h.features.sma50 is None], "Sin SMA50 disponible; tendencia no evaluable"),
+    )
+    for excluded, label in excluded_groups:
+        if not excluded:
+            continue
+        shown = ", ".join(display_name(h.symbol, names) for h in excluded[:SCAN_TOP_N])
+        extra = len(excluded) - SCAN_TOP_N
         more = f" y {extra} más" if extra > 0 else ""
-        lines += ["", f"<i>Descartadas por estar debajo de la SMA50 (rebote, no tendencia): {len(result.below_trend)}</i> · {shown}{more}"]
+        lines += ["", f"<i>{label}: {len(excluded)}</i> · {shown}{more}"]
     footer = [
         "",
         f"<i>Regla: {SCAN_RULES['rupturas']}. Cada nombre va en la ventana más larga que rompe.</i>",
