@@ -31,6 +31,7 @@ from src.analysis.relative_strength import (
     compute_rs_panel,
     fit_lines,
     load_latest_radar_universe,
+    rekey_by_close_sql,
     usd_symbol_for,
 )
 
@@ -257,13 +258,15 @@ CREATE TABLE IF NOT EXISTS market_breadth_daily (
     light TEXT NOT NULL,
     light_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
     parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (owner_chat_id, captured_session, protocol_version)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_market_breadth_daily_owner_session
     ON market_breadth_daily(owner_chat_id, captured_session DESC);
 """
+BREADTH_SCHEMA_SQL += rekey_by_close_sql(
+    "market_breadth_daily", "owner_chat_id, as_of_session, protocol_version", "uq_market_breadth_daily_close"
+)
 
 BREADTH_PARAMETERS: dict[str, Any] = {
     "benchmark": RS_BENCHMARK,
@@ -283,7 +286,7 @@ BREADTH_PARAMETERS: dict[str, Any] = {
 
 
 class MarketBreadthStore:
-    """Tabla aditiva, una fila por rueda (primera captura gana), misma convención que el Ledger."""
+    """Tabla aditiva: una fila por cierre de mercado (`as_of_session`); la primera captura gana."""
 
     def __init__(self, pool: Any):
         self.pool = pool
@@ -303,6 +306,8 @@ class MarketBreadthStore:
         light: str,
         reasons: Sequence[str],
     ) -> dict[str, Any]:
+        if breadth.as_of is None:  # sin fecha de cierre no hay nada que medir
+            return {"inserted": 0, "session": None, "as_of": None}
         await self.ensure_schema()
         captured = captured_at if captured_at.tzinfo else captured_at.replace(tzinfo=timezone.utc)
         session = captured.astimezone(ART_TZ).date()
@@ -316,7 +321,7 @@ class MarketBreadthStore:
                     n_ema200, above_ema200, pct_above_ema200, n_rs, rs_gt_70,
                     n_volume, unusual_volume, vix, regime, light, light_reasons, parameters
                 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21::jsonb)
-                ON CONFLICT (owner_chat_id, captured_session, protocol_version) DO NOTHING
+                ON CONFLICT (owner_chat_id, as_of_session, protocol_version) DO NOTHING
                 """,
                 int(owner_chat_id or 0), captured, session, b.as_of, BREADTH_PROTOCOL_VERSION,
                 b.universe_count, b.n_sma50, b.above_sma50, b.pct_above_sma50,
@@ -324,7 +329,7 @@ class MarketBreadthStore:
                 b.n_volume, b.unusual_volume, vix, regime, light,
                 json.dumps(list(reasons), ensure_ascii=False), json.dumps(BREADTH_PARAMETERS),
             )
-        return {"inserted": int(str(result).endswith(" 1")), "session": session}
+        return {"inserted": int(str(result).endswith(" 1")), "session": session, "as_of": b.as_of}
 
 
 # --------------------------------------------------------------------------- Telegram
