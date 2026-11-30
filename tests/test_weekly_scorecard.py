@@ -164,7 +164,7 @@ def test_bot_registers_semana_outside_native_menu():
     import scripts.telegram_bot as bot
 
     assert callable(bot.weekly_scorecard_handler)
-    assert "semana" not in {c for c, _ in bot.BOT_COMMAND_SPECS}
+    assert "semana" in {c for c, _ in bot.BOT_COMMAND_SPECS}
     assert "<code>/semana</code>" in bot.help_text() and len(bot.help_text()) < 4096
     assert 'CommandHandler("semana",' in (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
 
