@@ -60,6 +60,7 @@ def test_rows_side_by_side_match_modules():
     assert rows["Extensión ATR"][0].startswith("+") and rows["Extensión ATR"][1].startswith("-")
     assert rows["Lectura RSI"] == ("sobrecompra", "sobreventa")       # tendencias lineales puras
     assert len(rows) == 11
+    assert all(v != "-0" for v in rows["Δ RS 1m (5r)"])
 
 
 def test_side_without_usd_underlying_shows_reason_and_sd():

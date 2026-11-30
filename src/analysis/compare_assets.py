@@ -17,7 +17,7 @@ from datetime import date
 from html import escape
 from typing import Mapping, Sequence
 
-from src.analysis.relative_strength import DISCLAIMER, RSPanel, SymbolRS
+from src.analysis.relative_strength import DISCLAIMER, RSPanel, SymbolRS, signed_int
 from src.analysis.stock_scans import COMPRESSION_MAX_PERCENTILE, RSI_NEUTRAL, Features
 
 RS_MONTH_LOOKBACK = 21
@@ -37,6 +37,10 @@ class Side:
 
 def _num(v: float | None, fmt: str = "{:.0f}") -> str:
     return "s/d" if v is None else fmt.format(v).replace(".", ",")
+
+
+def _signed(v: float | None) -> str:
+    return "s/d" if v is None else signed_int(v)
 
 
 def _check(v: bool | None) -> str:
@@ -93,7 +97,7 @@ def comparison_rows(a: Side, b: Side) -> list[tuple[str, str, str]]:
 
     rows = [
         ("RS 1 mes", *both(lambda s: _num(rs(s, "rs_month", "rs")))),
-        ("Δ RS 1m (5r)", *both(lambda s: _num(rs(s, "rs_month", "rs_delta_1w"), "{:+.0f}"))),
+        ("Δ RS 1m (5r)", *both(lambda s: _signed(rs(s, "rs_month", "rs_delta_1w")))),
         ("RS 63r", *both(lambda s: _num(rs(s, "rs_63", "rs")))),
         ("SMA50>SMA200", *both(lambda s: _check(trend(s, "SMA50 &gt; SMA200")))),
         ("Pend. SMA200", *both(lambda s: _check(trend(s, "pendiente SMA200 &gt; 0")))),
