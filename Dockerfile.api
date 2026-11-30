@@ -5,7 +5,10 @@ RUN useradd --create-home --shell /bin/bash monitor
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# torch solo CPU: FinBERT corre en CPU y el wheel de PyPI trae CUDA (varios GB) que acá no se usa.
+# Va antes de requirements.txt: pip lo da por satisfecho y no baja la versión con CUDA.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3.0" \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
