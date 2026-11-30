@@ -882,6 +882,7 @@ def help_text() -> str:
         "<code>/radar_full</code>: comparativa legible de todo el top operativo.\n"
         "<code>/seguimiento</code>: evolución de las ideas que marcaste para seguir.\n"
         "<code>/radar_metricas</code>: evidencia prospectiva del ranking.\n"
+        "<code>/semana</code>: top 10 semanal del radar vs SPY, con acumulado (lectura).\n"
         "<code>/shadow AMD</code>: tesis 5/20/40 por ticker; no ejecuta.\n"
         "\n<b>Resultados</b>\n"
         "<code>/resumen</code>: resumen semanal de la cartera.\n"
@@ -3325,6 +3326,21 @@ async def ticker_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
 async def weekly_summary_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     await _dispatch_command(u, c, "weekly_summary")
 
+
+async def weekly_scorecard_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/semana: top 10 semanal del radar vs SPY en la semana siguiente (Discovery Ledger); solo lectura."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    await answer_loading(update, "🗓️ Armando el scorecard semanal...")
+    report = await run_python_script(
+        "scripts/run_weekly_scorecard.py",
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=120,
+    )
+    await send_text(context, chat_id, report)
+
 async def performance_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     await _dispatch_command(u, c, "performance")
 
@@ -4096,6 +4112,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("resumen",          weekly_summary_handler))
     app.add_handler(CommandHandler("weekly_summary",   weekly_summary_handler))
     app.add_handler(CommandHandler("resumen_semanal",  weekly_summary_handler))
+    app.add_handler(CommandHandler("semana",           weekly_scorecard_handler))
     app.add_handler(CommandHandler("performance",      performance_handler))
     app.add_handler(CommandHandler("neto",             net_decisions_handler))
     app.add_handler(CommandHandler("resultado_neto",   net_decisions_handler))
