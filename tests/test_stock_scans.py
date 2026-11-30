@@ -1,6 +1,8 @@
 """Tests deterministas (sin red ni DB) de /scan y de los indicadores compartidos con /comparar."""
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,8 +114,8 @@ def _feats():
 def test_scan_rupturas_volumen_acumulacion_pullback():
     o, feats = _feats()
     assert "SPY" not in feats
-    brk = [h.symbol for h in run_scan("rupturas", feats)]
-    assert brk[0] == "BRK" and set(brk) == {"BRK", "ACC"}   # ACC también rompe máx. 20 con volumen
+    brk = [h.symbol for h in run_scan("rupturas", feats, o["Close"])]
+    assert brk == ["BRK", "ACC"]          # ambas rompen el máx. de 55 con volumen y sobre la SMA50
     assert [h.symbol for h in run_scan("volumen", feats)] == ["BRK", "VOL", "ACC"]  # 3,0×, 2,5×, ~1,8×
     acc = run_scan("acumulacion", feats)
     assert acc[0].symbol == "ACC" and "8/10 subas" in acc[0].detail
@@ -143,6 +145,8 @@ def test_scan_is_deterministic_and_rejects_unknown_type():
         run_scan("magia", feats)
     with pytest.raises(ValueError):
         run_scan("rs", feats)          # sin cierres
+    with pytest.raises(ValueError):
+        run_scan("rupturas", feats)    # sin cierres
 
 
 # ---------------------------------------------------------------- earnings y nombres
@@ -209,3 +213,156 @@ def test_bot_registers_scan_with_usage_and_keeps_native_menu():
     assert "scan" in {c for c, _ in bot.BOT_COMMAND_SPECS}
     assert "<code>/scan rupturas</code>" in bot.help_text() and len(bot.help_text()) < 4096
     assert 'CommandHandler("scan",' in (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- rupturas 55 / 20 / ruedas=N
+
+
+def _breakout_universe():
+    """B55 rompe el máx. de 55; B20 rompe el de 20 pero no el de 55; REB rompe 20 debajo de la SMA50."""
+    o = _universe()
+    c, v = o["Close"].copy(), o["Volume"].copy()
+    n = len(c)
+    b20 = np.full(n, 100.0)
+    b20[-45] = 130.0                       # pico hace 44 ruedas: dentro de 55, fuera de 20
+    b20[-25:-1] = np.linspace(100, 108, 24)
+    b20[-1] = 112.0                        # supera el máx. de 20 (108) pero no el de 55 (130)
+    reb = np.linspace(200, 100, n)         # tendencia bajista
+    reb[-1] = reb[-22] + 1                 # rebote sobre el máx. de 20, muy debajo de la SMA50
+    c["B20"], c["REB"] = b20, reb
+    v["B20"], v["REB"] = 1e6, 1e6
+    v.loc[c.index[-1], ["B20", "REB"]] = [2.5e6, 4.0e6]
+    o["Close"], o["Volume"] = c, v
+    o["High"], o["Low"] = c * 1.01, c * 0.99
+    return o, features_panel(o, c.columns)
+
+
+def test_default_breakouts_group_by_longest_window_and_drop_rebounds():
+    o, feats = _breakout_universe()
+    res = sc.scan_breakouts(feats, o["Close"])
+    assert res.windows == (55, 20)
+    groups = dict(res.groups)
+    assert [h.symbol for h in groups[55]] == ["BRK", "ACC"]
+    assert [h.symbol for h in groups[20]] == ["B20"]
+    assert "máx. 20" in groups[20][0].detail and "máx. 55" in groups[55][0].detail
+    assert [h.symbol for h in res.below_trend] == ["REB"]
+    assert all(h.features.close > h.features.sma50 for _, g in res.groups for h in g)
+
+
+def test_breakouts_custom_window_and_trend_toggle():
+    o, feats = _breakout_universe()
+    one = sc.scan_breakouts(feats, o["Close"], windows=(30,))
+    assert one.windows == (30,) and len(one.groups) == 1
+    assert {h.symbol for h in one.groups[0][1]} >= {"BRK", "ACC"}
+    loose = sc.scan_breakouts(feats, o["Close"], require_trend=False)
+    assert "REB" in [h.symbol for h in dict(loose.groups)[20]] and loose.below_trend == ()
+
+
+@pytest.mark.parametrize("bad", [5, 9, 121, 300])
+def test_breakout_window_bounds(bad):
+    with pytest.raises(ValueError):
+        sc.validate_breakout_sessions(bad)
+    assert sc.validate_breakout_sessions(10) == 10 and sc.validate_breakout_sessions(120) == 120
+
+
+def test_render_breakouts_blocks_discarded_and_html():
+    o, feats = _breakout_universe()
+    res = sc.scan_breakouts(feats, o["Close"])
+    text = sc.render_breakouts(res, names={"REB": ["RE<B"]}, earnings={"B20": date(2026, 12, 3)},
+                               as_of=date(2026, 11, 27), universe_count=len(feats))
+    assert text.index("Máximo de 55 ruedas") < text.index("Máximo de 20 ruedas (sin llegar al de 55)")
+    assert "Descartadas por no superar la SMA50" in text and "RE&lt;B" in text
+    assert "⚠️ balance 03/12" in text and "/scan rupturas ruedas=N" in text
+    assert "Lectura, no recomendación; no cambia planes." in text and len(text) < 4096
+    ok, errors = validate_telegram_html(text)
+    assert ok, errors
+    single = sc.render_breakouts(sc.scan_breakouts(feats, o["Close"], windows=(30,)), names={}, earnings={},
+                                 as_of=None, universe_count=0)
+    assert "(máx. 30 ruedas)" in single and "Máximo de" not in single and validate_telegram_html(single)[0]
+
+
+def test_render_breakouts_empty_groups():
+    res = sc.BreakoutResult(windows=(55, 20), groups=((55, ()), (20, ())), below_trend=())
+    text = sc.render_breakouts(res, names={}, earnings={}, as_of=None, universe_count=0)
+    assert text.count("Ninguna.") == 2 and validate_telegram_html(text)[0]
+
+
+def test_bot_scan_accepts_ruedas_only_for_rupturas():
+    import scripts.telegram_bot as bot
+
+    assert bot.SCAN_RUEDAS_RE.match("ruedas=30") and not bot.SCAN_RUEDAS_RE.match("ruedas=abc")
+    assert "ruedas=30" in bot.SCAN_USAGE
+    src = (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
+    assert 'args[0] == "rupturas" and SCAN_RUEDAS_RE.match(args[1])' in src
+    assert "10 <= ruedas <= 120" in src
+    assert (sc.BREAKOUT_MIN_SESSIONS, sc.BREAKOUT_MAX_SESSIONS) == (10, 120)   # mismos límites que el bot
+
+
+def test_breakouts_missing_sma50_is_not_reported_as_below_trend():
+    index = pd.bdate_range("2026-10-01", periods=30)
+    closes = pd.DataFrame({"SPY": np.arange(30) + 500.0, "SHORT": np.arange(30) + 100.0}, index=index)
+    volume = pd.DataFrame(1000.0, index=index, columns=closes.columns)
+    volume.loc[index[-1], "SHORT"] = 2000.0
+    feats = features_panel({"Close": closes, "Volume": volume}, ["SHORT"])
+    assert feats["SHORT"].sma50 is None
+    result = sc.scan_breakouts(feats, closes)
+    assert all(not group for _, group in result.groups)
+    assert [h.symbol for h in result.below_trend] == ["SHORT"]
+    text = sc.render_breakouts(result, names={}, earnings={}, as_of=index[-1].date(), universe_count=1)
+    assert "Sin SMA50 disponible; tendencia no evaluable: 1" in text
+    assert "Descartadas por no superar" not in text and "debajo" not in text
+    assert validate_telegram_html(text)[0]
+
+
+def test_breakouts_price_equal_to_sma50_is_excluded_without_claiming_below():
+    o, feats = _breakout_universe()
+    feature = replace(feats["B20"], sma50=feats["B20"].close)
+    result = sc.scan_breakouts({"B20": feature}, o["Close"])
+    assert all(not group for _, group in result.groups)
+    assert [h.symbol for h in result.below_trend] == ["B20"]
+    text = sc.render_breakouts(result, names={}, earnings={}, as_of=feature.as_of, universe_count=1)
+    assert "Descartadas por no superar la SMA50: 1" in text
+    assert "debajo" not in text and "no evaluable" not in text
+
+
+@pytest.mark.parametrize("args,expected_extra", [
+    (["rupturas"], []),
+    (["rupturas", "ruedas=10"], ["--ruedas", "10"]),
+    (["rupturas", "ruedas=30"], ["--ruedas", "30"]),
+    (["rupturas", "ruedas=120"], ["--ruedas", "120"]),
+    (["rupturas", "ruedas=9"], None),
+    (["rupturas", "ruedas=121"], None),
+    (["rupturas", "ruedas=abc"], None),
+    (["volumen", "ruedas=30"], None),
+    (["rupturas", "ruedas=20", "ruedas=30"], None),
+])
+def test_bot_scan_dispatches_valid_windows_and_rejects_invalid_input(monkeypatch, args, expected_extra):
+    import scripts.telegram_bot as bot
+
+    calls, messages = [], []
+
+    async def allowed(*_):
+        return True
+
+    async def loading(*_):
+        pass
+
+    async def run_script(*argv, **kwargs):
+        calls.append((argv, kwargs))
+        return "scan result"
+
+    async def send(_, chat_id, message):
+        assert chat_id == 123
+        messages.append(message)
+
+    monkeypatch.setattr(bot, "ensure_allowed_chat", allowed)
+    monkeypatch.setattr(bot, "answer_loading", loading)
+    monkeypatch.setattr(bot, "run_python_script", run_script)
+    monkeypatch.setattr(bot, "send_text", send)
+    monkeypatch.setattr(bot, "_multiuser_enabled", lambda: True)
+    asyncio.run(bot.stock_scan_handler(SimpleNamespace(effective_chat=SimpleNamespace(id=123)), SimpleNamespace(args=args)))
+    if expected_extra is None:
+        assert calls == [] and messages == [bot.SCAN_USAGE]
+    else:
+        assert calls == [(("scripts/run_stock_scan.py", "rupturas", *expected_extra, "--no-telegram", "--owner-chat-id", "123"), {"timeout": 300})]
+        assert messages == ["scan result"]

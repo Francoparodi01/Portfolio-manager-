@@ -13,7 +13,9 @@ Indicadores (sobre OHLCV diario ajustado de yfinance, alineado a las ruedas de S
   últimas 126 ruedas (≤ 20 → comprimido).
 
 Scanners (5 nombres por tipo):
-- rupturas: cierre > máximo de cierres de las 20 ruedas anteriores y volumen > 1,5×.
+- rupturas: cierre > máximo de cierres de las N ruedas anteriores, volumen > 1,5× y
+  precio > SMA50. Por defecto dos bloques: máximo de 55 ruedas y máximo de 20 ruedas
+  (sin llegar a 55). Las que rompen con volumen pero debajo de la SMA50 se listan aparte.
 - pullback200: SMA50 > SMA200, pendiente SMA200 > 0 y precio a ≤ 3% de la SMA200.
 - rs: mayor suba de RS (percentil) en la semana, con suba también en el mes.
 - volumen: volumen relativo > 1,5× en la última rueda.
@@ -46,7 +48,10 @@ ATR_SESSIONS = 14
 RSI_SESSIONS = 14
 VOLUME_AVG_SESSIONS = 20
 VOLUME_UNUSUAL_MULTIPLE = 1.5
-BREAKOUT_SESSIONS = 20
+BREAKOUT_SESSIONS = 20                 # usada por compute_features (prior_high20)
+BREAKOUT_DEFAULT_WINDOWS = (55, 20)    # /scan rupturas: primero máx. 55, después máx. 20 sin llegar a 55
+BREAKOUT_MIN_SESSIONS, BREAKOUT_MAX_SESSIONS = 10, 120   # rango válido de ruedas=N
+BREAKOUT_REQUIRE_TREND = True          # solo rupturas con precio > SMA50
 PULLBACK_MAX_DIST = 0.03
 RS_MONTH_SESSIONS = 21
 ACCUMULATION_SESSIONS = 10
@@ -64,7 +69,7 @@ SCAN_TITLES = {
     "acumulacion": "Acumulación: volumen en ruedas de suba (10 ruedas)",
 }
 SCAN_RULES = {
-    "rupturas": f"cierre &gt; máximo de cierres de {BREAKOUT_SESSIONS} ruedas previas y volumen &gt; 1,5× prom. {VOLUME_AVG_SESSIONS}",
+    "rupturas": f"cierre &gt; máximo de cierres de las N ruedas previas, volumen &gt; 1,5× prom. {VOLUME_AVG_SESSIONS} y precio &gt; SMA50",
     "pullback200": "SMA50 &gt; SMA200, pendiente SMA200 &gt; 0 y precio a ≤ 3% de la SMA200",
     "rs": f"orden por Δ RS 5 ruedas; exige Δ RS {RS_MONTH_SESSIONS} ruedas &gt; 0",
     "volumen": f"volumen de hoy &gt; 1,5× prom. de {VOLUME_AVG_SESSIONS} ruedas previas",
@@ -256,9 +261,10 @@ def run_scan(kind: str, feats: Mapping[str, Features], closes: pd.DataFrame | No
         raise ValueError(f"tipo de scan desconocido: {kind}")
     hits: list[ScanHit] = []
     if kind == "rupturas":
-        for f in feats.values():
-            if f.prior_high20 and f.vol_ratio and f.close > f.prior_high20 and f.vol_ratio > VOLUME_UNUSUAL_MULTIPLE:
-                hits.append(ScanHit(f.symbol, f.vol_ratio, f"{_pct(f.close / f.prior_high20 - 1)} sobre máx. 20 · vol {_x(f.vol_ratio)}", f))
+        if closes is None:
+            raise ValueError("scan rupturas necesita los cierres")
+        result = scan_breakouts(feats, closes)
+        return [h for _, group in result.groups for h in group]
     elif kind == "pullback200":
         for f in feats.values():
             if f.sma50 and f.sma200 and f.sma200_slope is not None and f.sma50 > f.sma200 and f.sma200_slope > 0:
@@ -284,6 +290,57 @@ def run_scan(kind: str, feats: Mapping[str, Features], closes: pd.DataFrame | No
                 hits.append(ScanHit(sym, w.rs_delta_1w, f"RS {w.rs:.0f} · Δ sem {signed_int(w.rs_delta_1w)} · Δ mes {signed_int(m.rs_delta_1w)}", f))
     hits.sort(key=lambda h: (-h.metric, h.symbol))
     return hits[:SCAN_TOP_N]
+
+
+@dataclass(frozen=True)
+class BreakoutResult:
+    windows: tuple[int, ...]
+    groups: tuple[tuple[int, tuple[ScanHit, ...]], ...]   # (ventana, hits) en orden de ventana descendente
+    below_trend: tuple[ScanHit, ...]                       # rompen con volumen pero precio <= SMA50
+
+
+def validate_breakout_sessions(value: int) -> int:
+    n = int(value)
+    if not BREAKOUT_MIN_SESSIONS <= n <= BREAKOUT_MAX_SESSIONS:
+        raise ValueError(f"ruedas tiene que estar entre {BREAKOUT_MIN_SESSIONS} y {BREAKOUT_MAX_SESSIONS}")
+    return n
+
+
+def scan_breakouts(
+    feats: Mapping[str, Features],
+    closes: pd.DataFrame,
+    *,
+    windows: Sequence[int] = BREAKOUT_DEFAULT_WINDOWS,
+    require_trend: bool = BREAKOUT_REQUIRE_TREND,
+    top_n: int = SCAN_TOP_N,
+    benchmark: str = RS_BENCHMARK,
+) -> BreakoutResult:
+    """Rupturas por ventana. Cada símbolo va a la ventana más larga que rompe (55 antes que 20)."""
+    wins = tuple(sorted({validate_breakout_sessions(w) for w in windows}, reverse=True))
+    cols = {str(c).upper(): c for c in closes.columns}
+    index = closes[cols[benchmark]].dropna().index if benchmark in cols else closes.dropna(how="all").index
+    grouped: dict[int, list[ScanHit]] = {w: [] for w in wins}
+    below: list[ScanHit] = []
+    for sym, f in feats.items():
+        if sym not in cols or not f.vol_ratio or f.vol_ratio <= VOLUME_UNUSUAL_MULTIPLE:
+            continue
+        c = closes[cols[sym]].reindex(index).dropna()
+        for w in wins:
+            if len(c) <= w:
+                continue
+            prior = float(c.iloc[-1 - w:-1].max())
+            if f.close > prior:
+                detail = f"{_pct(f.close / prior - 1)} sobre máx. {w} · vol {_x(f.vol_ratio)}"
+                hit = ScanHit(sym, f.vol_ratio, detail, f)
+                trend_ok = f.sma50 is not None and f.close > f.sma50
+                (grouped[w] if trend_ok or not require_trend else below).append(hit)
+                break
+    order = lambda h: (-h.metric, h.symbol)  # noqa: E731
+    return BreakoutResult(
+        windows=wins,
+        groups=tuple((w, tuple(sorted(grouped[w], key=order)[:top_n])) for w in wins),
+        below_trend=tuple(sorted(below, key=order)),
+    )
 
 
 # --------------------------------------------------------------------------- earnings
@@ -350,6 +407,58 @@ def scan_usage() -> str:
     return "Uso: <code>/scan " + " | ".join(SCAN_TYPES) + "</code>"
 
 
+def _hit_line(i: int, h: ScanHit, names: Mapping[str, Sequence[str]], earnings: Mapping[str, date]) -> str:
+    locals_ = names.get(h.symbol) or [h.symbol]
+    dates = [earnings[t] for t in (*locals_, h.symbol) if t in earnings]
+    warn = f" ⚠️ balance {min(dates):%d/%m}" if dates else ""
+    return f"{i}. {display_name(h.symbol, names)} · {escape(h.detail)} · {_ext(h.features)}{warn}"
+
+
+def render_breakouts(
+    result: BreakoutResult,
+    *,
+    names: Mapping[str, Sequence[str]],
+    earnings: Mapping[str, date],
+    as_of: date | None,
+    universe_count: int,
+) -> str:
+    when = as_of.strftime("%d/%m/%Y") if as_of else "s/d"
+    wins = result.windows
+    title = "Rupturas con volumen" + (f" (máx. {wins[0]} ruedas)" if len(wins) == 1 else "")
+    lines = [
+        f"<b>🔎 Scan: {escape(title)}</b>",
+        f"<i>Universo del radar en USD · cierre {when} · n={universe_count}</i>",
+    ]
+    for pos, (w, hits) in enumerate(result.groups):
+        lines.append("")
+        if len(wins) > 1:
+            longer = wins[pos - 1] if pos else None
+            label = f"Máximo de {w} ruedas" + (f" (sin llegar al de {longer})" if longer else "")
+            lines.append(f"<b>{escape(label)}</b>")
+        if not hits:
+            lines.append("Ninguna.")
+        lines.extend(_hit_line(i, h, names, earnings) for i, h in enumerate(hits, start=1))
+    excluded_groups = (
+        ([h for h in result.below_trend if h.features.sma50 is not None], "Descartadas por no superar la SMA50"),
+        ([h for h in result.below_trend if h.features.sma50 is None], "Sin SMA50 disponible; tendencia no evaluable"),
+    )
+    for excluded, label in excluded_groups:
+        if not excluded:
+            continue
+        shown = ", ".join(display_name(h.symbol, names) for h in excluded[:SCAN_TOP_N])
+        extra = len(excluded) - SCAN_TOP_N
+        more = f" y {extra} más" if extra > 0 else ""
+        lines += ["", f"<i>{label}: {len(excluded)}</i> · {shown}{more}"]
+    footer = [
+        "",
+        f"<i>Regla: {SCAN_RULES['rupturas']}. Cada nombre va en la ventana más larga que rompe.</i>",
+        f"<i>Otra ventana: /scan rupturas ruedas=N (N entre {BREAKOUT_MIN_SESSIONS} y {BREAKOUT_MAX_SESSIONS}).</i>",
+        "<i>Extensión = (precio − SMA50) / ATR14. ⚠️ = reporta en ≤ 5 ruedas. Volumen del subyacente en EE.UU., no liquidez BYMA.</i>",
+        f"<i>{DISCLAIMER}</i>",
+    ]
+    return fit_lines(lines, footer=footer)
+
+
 def render_scan(
     kind: str,
     hits: Sequence[ScanHit],
@@ -367,13 +476,7 @@ def render_scan(
     ]
     if not hits:
         lines.append("Ningún nombre cumple la regla hoy.")
-    for i, h in enumerate(hits, start=1):
-        locals_ = names.get(h.symbol) or [h.symbol]
-        warn = ""
-        dates = [earnings[t] for t in (*locals_, h.symbol) if t in earnings]
-        if dates:
-            warn = f" ⚠️ balance {min(dates):%d/%m}"
-        lines.append(f"{i}. {display_name(h.symbol, names)} · {escape(h.detail)} · {_ext(h.features)}{warn}")
+    lines.extend(_hit_line(i, h, names, earnings) for i, h in enumerate(hits, start=1))
     footer = [
         "",
         f"<i>Regla: {SCAN_RULES[kind]}.</i>",
