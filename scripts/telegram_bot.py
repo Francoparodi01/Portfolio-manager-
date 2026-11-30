@@ -875,6 +875,7 @@ def help_text() -> str:
         "<code>/rs</code>: fuerza relativa vs SPY de la cartera, en USD (lectura).\n"
         "<code>/amplitud</code>: amplitud del universo del radar y semáforo (lectura).\n"
         "<code>/scan rupturas</code>: scanners (rupturas, pullback200, rs, volumen, acumulacion; lectura).\n"
+        "<code>/comparar NVDA AMD</code>: dos acciones lado a lado: RS, tendencia, extensión y setup (lectura).\n"
         "<code>/mercado</code>: contexto de mercado y noticias.\n"
         "\n<b>Radar y shadow</b>\n"
         "<code>/radar</code>: selección compacta de oportunidades experimentales.\n"
@@ -3273,6 +3274,30 @@ async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
     await send_text(context, chat_id, report)
 
+
+COMPARE_USAGE = "Uso: <code>/comparar A B</code> (dos tickers distintos, ej. <code>/comparar NVDA AMD</code>)"
+COMPARE_TICKER_RE = re.compile(r"^[A-Za-z0-9.\-]{1,12}$")
+
+
+async def compare_assets_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/comparar A B: RS 1 mes, tendencia, extensión en ATR y setup lado a lado; solo lectura."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    args = [a.strip().upper() for a in (getattr(context, "args", None) or []) if a.strip()]
+    if len(args) != 2 or args[0] == args[1] or not all(COMPARE_TICKER_RE.match(a) for a in args):
+        await send_text(context, chat_id, COMPARE_USAGE)
+        return
+    await answer_loading(update, f"⚖️ Comparando {args[0]} y {args[1]}...")
+    report = await run_python_script(
+        "scripts/run_compare_assets.py",
+        *args,
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=300,
+    )
+    await send_text(context, chat_id, report)
+
 async def ticker_handler(u: Update, c: ContextTypes.DEFAULT_TYPE) -> None:
     args = list(getattr(c, "args", None) or [])
     if not args:
@@ -4081,6 +4106,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("rs",               relative_strength_handler))
     app.add_handler(CommandHandler("amplitud",         market_breadth_handler))
     app.add_handler(CommandHandler("scan",             stock_scan_handler))
+    app.add_handler(CommandHandler("comparar",         compare_assets_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))
     app.add_handler(CommandHandler("fondo",            fund_shadow_handler))
