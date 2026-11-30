@@ -55,6 +55,7 @@ tests/*
 !tests/test_relative_strength.py
 !tests/test_market_breadth.py
 !tests/test_stock_scans.py
+!tests/test_compare_assets.py
 !tests/test_scheduler_watchdog.py
 !tests/test_technical_desk_pilot_protocol.py
 !tests/test_technical_desk_evidence.py
