@@ -190,17 +190,32 @@ def test_store_saves_one_additive_row_per_session():
             breadth=b, vix=None, regime=None, light=light, reasons=reasons,
         )
     )
-    assert result == {"inserted": 1, "session": date(2026, 11, 29)}
+    assert result == {"inserted": 1, "session": date(2026, 11, 29), "as_of": date(2026, 11, 27)}
     sql, args = [x for x in pool.log if "INSERT INTO market_breadth_daily" in x[0]][0]
-    assert "ON CONFLICT (owner_chat_id, captured_session, protocol_version) DO NOTHING" in sql
+    assert "ON CONFLICT (owner_chat_id, as_of_session, protocol_version) DO NOTHING" in sql
+    assert args[3] == date(2026, 11, 27)
     assert args[16] is None and args[17] is None and args[18] == YELLOW   # VIX/régimen NULL, no inventados
     assert json.loads(args[19]) == reasons and "&lt;" not in args[19]
     assert all("decision_log" not in s for s, _ in pool.log)
 
 
+def test_store_skips_when_there_is_no_close_date():
+    pool = _Pool()
+    b = _breadth(as_of=None)
+    res = asyncio.run(MarketBreadthStore(pool).save(
+        owner_chat_id=1, captured_at=datetime(2026, 11, 30, tzinfo=timezone.utc),
+        breadth=b, vix=None, regime=None, light=NO_LIGHT, reasons=[]))
+    assert res == {"inserted": 0, "session": None, "as_of": None} and pool.log == []
+
+
 def test_schema_additive_and_read_only_sources():
-    assert "CREATE TABLE IF NOT EXISTS market_breadth_daily" in mb.BREADTH_SCHEMA_SQL
-    assert "DROP" not in mb.BREADTH_SCHEMA_SQL.upper() and "ALTER" not in mb.BREADTH_SCHEMA_SQL.upper()
+    sql = mb.BREADTH_SCHEMA_SQL
+    assert "CREATE TABLE IF NOT EXISTS market_breadth_daily" in sql
+    assert "UNIQUE (" not in sql
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_market_breadth_daily_close ON market_breadth_daily(owner_chat_id, as_of_session, protocol_version)" in sql
+    assert re.search(r"DROP\s+(TABLE|COLUMN|INDEX)|DELETE\s+FROM|TRUNCATE", sql, re.I) is None
+    pglast = pytest.importorskip("pglast")
+    assert len(pglast.parse_sql(sql)) == 4
     for path in ("src/analysis/market_breadth.py", "scripts/run_market_breadth.py"):
         text = (ROOT / path).read_text(encoding="utf-8")
         assert re.search(r"(INTO|UPDATE|FROM|JOIN|TABLE)\s+decision_log", text, re.I) is None

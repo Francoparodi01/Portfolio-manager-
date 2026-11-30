@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pandas as pd
 
 from src.analysis.relative_strength import (
-    ART_TZ,
     RelativeStrengthStore,
     compute_rs_panel,
     fetch_usd_closes,
@@ -101,7 +100,7 @@ async def run(
         held = [r for r in rows if r.in_portfolio]
         previous = await store.previous_quadrants(
             owner_chat_id=ledger_owner,
-            before_session=now.astimezone(ART_TZ).date(),
+            before_as_of=panel.as_of,
             tickers=[r.ticker for r in held],
         )
         transitions = weakening_transitions({r.ticker: r.quadrant for r in held}, previous)
@@ -114,7 +113,7 @@ async def run(
                 universe_count=panel.universe_count,
                 rows=rows,
             )
-            saved = int(result["inserted"])
+            saved = int(result["inserted"]) if result.get("as_of") else None
         return render_rs_report(
             rows,
             as_of=panel.as_of,

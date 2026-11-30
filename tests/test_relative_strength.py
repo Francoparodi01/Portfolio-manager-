@@ -267,29 +267,65 @@ def test_store_saves_additive_rows_with_nulls_and_never_touches_decision_log():
             rows=rows,
         )
     )
-    assert result == {"inserted": 2, "session": date(2026, 11, 29)}
+    assert result == {"inserted": 2, "session": date(2026, 11, 29), "as_of": date(2026, 11, 27)}
     inserts = [(sql, args) for sql, args in pool.log if "INSERT INTO relative_strength_snapshots" in sql]
-    assert len(inserts) == 2 and all("DO NOTHING" in sql for sql, _ in inserts)
+    assert len(inserts) == 2
+    assert all("ON CONFLICT (owner_chat_id, as_of_session, protocol_version, ticker)" in sql and "DO NOTHING" in sql for sql, _ in inserts)
     alua = inserts[1][1]
     assert alua[5] == "ALUA" and alua[9] is None and alua[11] is None and alua[13] == REASON_NO_UNDERLYING_LOCAL
     assert all("decision_log" not in sql for sql, _ in pool.log)
 
-    prev = asyncio.run(store.previous_quadrants(owner_chat_id=1, before_session=date(2026, 11, 29), tickers=["nvda"]))
+    prev = asyncio.run(store.previous_quadrants(owner_chat_id=1, before_as_of=date(2026, 11, 27), tickers=["nvda"]))
     assert prev == {"NVDA": LEADER_IMPROVING}
     sql, args = pool.log[-1]
-    assert "captured_session < $3" in sql and args[3] == ["NVDA"]
+    assert "as_of_session < $3" in sql and "ORDER BY ticker, as_of_session DESC" in sql
+    assert args[2] == date(2026, 11, 27) and args[3] == ["NVDA"]
+
+
+def test_store_keys_by_market_close_not_by_run_day():
+    """Un /rs de madrugada (cierre anterior) no le quita el lugar al cierre del día."""
+    pool = _Pool()
+    store = RelativeStrengthStore(pool)
+    row = [_row("NVDA", 82, 4, LEADER_IMPROVING)]
+    night = asyncio.run(store.save_rows(owner_chat_id=1, captured_at=datetime(2026, 11, 30, 4, 16, tzinfo=timezone.utc),
+                                        as_of=date(2026, 11, 27), universe_count=300, rows=row))
+    close = asyncio.run(store.save_rows(owner_chat_id=1, captured_at=datetime(2026, 11, 30, 21, 20, tzinfo=timezone.utc),
+                                        as_of=date(2026, 11, 30), universe_count=300, rows=row))
+    assert night["session"] == close["session"] == date(2026, 11, 30)      # mismo día de corrida
+    args = [a for sql, a in pool.log if "INSERT INTO relative_strength_snapshots" in sql]
+    assert [a[3] for a in args] == [date(2026, 11, 27), date(2026, 11, 30)]  # claves distintas
+
+
+def test_store_skips_rows_without_close_date_and_previous_without_close():
+    pool = _Pool()
+    store = RelativeStrengthStore(pool)
+    res = asyncio.run(store.save_rows(owner_chat_id=1, captured_at=datetime(2026, 11, 30, tzinfo=timezone.utc),
+                                      as_of=None, universe_count=0, rows=[_row("NVDA", 82, 4, LEADER_IMPROVING)]))
+    assert res["inserted"] == 0 and pool.log == []
+    assert asyncio.run(store.previous_quadrants(owner_chat_id=1, before_as_of=None, tickers=["NVDA"])) == {}
+    assert pool.log == []
 
 
 def test_schema_is_additive_and_module_is_read_only():
     sql = rsmod.RS_SCHEMA_SQL
     assert "CREATE TABLE IF NOT EXISTS relative_strength_snapshots" in sql
-    assert "DROP" not in sql.upper() and "ALTER" not in sql.upper()
+    assert "UNIQUE (" not in sql   # la clave vieja (día de corrida) ya no se crea
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_relative_strength_snapshots_close" in sql
+    assert "(owner_chat_id, as_of_session, protocol_version, ticker)" in sql
+    # El único ALTER/DROP es quitar constraints UNIQUE de esta misma tabla; nunca tablas, columnas ni filas.
+    assert re.search(r"DROP\s+(TABLE|COLUMN|INDEX)|DELETE\s+FROM|TRUNCATE", sql, re.I) is None
+    assert "contype = 'u'" in sql and "ALTER TABLE relative_strength_snapshots DROP CONSTRAINT %I" in sql
     source = (ROOT / "src/analysis/relative_strength.py").read_text(encoding="utf-8")
     script = (ROOT / "scripts/run_relative_strength.py").read_text(encoding="utf-8")
     for text in (source, script):
         assert re.search(r"(INTO|UPDATE|FROM|JOIN|TABLE)\s+decision_log", text, re.I) is None
         assert "radar_discovery_snapshots (" not in text  # no altera el ledger del radar
     assert "INSERT" not in source.split("async def load_latest_radar_universe")[1]
+
+
+def test_schema_sql_is_valid_postgres():
+    pglast = pytest.importorskip("pglast")
+    assert len(pglast.parse_sql(rsmod.RS_SCHEMA_SQL)) == 5
 
 
 # ---------------------------------------------------------------- bot

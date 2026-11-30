@@ -79,7 +79,7 @@ async def run(*, owner_chat_id: int | None, save: bool, with_macro: bool) -> str
                 light=light,
                 reasons=reasons,
             )
-            saved = int(result["inserted"])
+            saved = int(result["inserted"]) if result.get("as_of") else None
         return render_breadth_report(breadth, vix=vix, regime=regime, light=light, reasons=reasons, saved=saved)
     finally:
         await db.close()

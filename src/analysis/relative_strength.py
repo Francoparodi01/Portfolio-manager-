@@ -346,8 +346,7 @@ CREATE TABLE IF NOT EXISTS relative_strength_snapshots (
     null_reason TEXT,
     universe_count INTEGER NOT NULL DEFAULT 0,
     parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (owner_chat_id, captured_session, protocol_version, ticker)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_relative_strength_snapshots_ticker
@@ -355,6 +354,32 @@ CREATE INDEX IF NOT EXISTS idx_relative_strength_snapshots_ticker
 CREATE INDEX IF NOT EXISTS idx_relative_strength_snapshots_owner_session
     ON relative_strength_snapshots(owner_chat_id, captured_session DESC);
 """
+
+
+def rekey_by_close_sql(table: str, columns: str, index_name: str) -> str:
+    """Una fila por cierre de mercado: quita las UNIQUE viejas (por día de corrida) y crea la nueva.
+
+    Idempotente: después de la primera vez no quedan UNIQUE en pg_constraint (el índice único
+    no es una constraint), así que el bloque no hace nada. Las filas existentes no se tocan.
+    """
+    return f"""
+DO $$
+DECLARE c record;
+BEGIN
+    FOR c IN SELECT conname FROM pg_constraint
+             WHERE conrelid = '{table}'::regclass AND contype = 'u'
+    LOOP
+        EXECUTE format('ALTER TABLE {table} DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {table}({columns});
+"""
+
+
+RS_CONFLICT_COLUMNS = "owner_chat_id, as_of_session, protocol_version, ticker"
+RS_SCHEMA_SQL += rekey_by_close_sql(
+    "relative_strength_snapshots", RS_CONFLICT_COLUMNS, "uq_relative_strength_snapshots_close"
+)
 
 RS_PARAMETERS: dict[str, Any] = {
     "benchmark": RS_BENCHMARK,
@@ -375,7 +400,11 @@ def _aware(value: datetime) -> datetime:
 
 
 class RelativeStrengthStore:
-    """Tabla aditiva, misma convención que el Discovery Ledger (primera captura de la rueda gana)."""
+    """Tabla aditiva: una fila por ticker y cierre de mercado (`as_of_session`); la primera captura gana.
+
+    La clave es la fecha de cierre de los datos y no el día de la corrida: un /rs a la madrugada
+    guarda el cierre anterior y no le quita el lugar al cierre del día.
+    """
 
     def __init__(self, pool: Any):
         self.pool = pool
@@ -393,8 +422,8 @@ class RelativeStrengthStore:
         universe_count: int,
         rows: Sequence[TickerRS],
     ) -> dict[str, Any]:
-        if not rows:
-            return {"inserted": 0, "session": None}
+        if not rows or as_of is None:  # sin fecha de cierre no hay nada que medir
+            return {"inserted": 0, "session": None, "as_of": as_of}
         await self.ensure_schema()
         captured = _aware(captured_at)
         session = captured.astimezone(ART_TZ).date()
@@ -412,7 +441,7 @@ class RelativeStrengthStore:
                             rs, rs_delta_1w, quadrant, excess_63, null_reason,
                             universe_count, parameters
                         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb)
-                        ON CONFLICT (owner_chat_id, captured_session, protocol_version, ticker)
+                        ON CONFLICT (owner_chat_id, as_of_session, protocol_version, ticker)
                         DO NOTHING
                         """,
                         owner, captured, session, as_of, RS_PROTOCOL_VERSION,
@@ -422,17 +451,17 @@ class RelativeStrengthStore:
                     )
                     if str(result).endswith(" 1"):
                         inserted += 1
-        return {"inserted": inserted, "session": session}
+        return {"inserted": inserted, "session": session, "as_of": as_of}
 
     async def previous_quadrants(
         self,
         *,
         owner_chat_id: int | None,
-        before_session: date,
+        before_as_of: date | None,
         tickers: Sequence[str],
     ) -> dict[str, str | None]:
-        """Cuadrante de la última corrida guardada anterior a `before_session`, por ticker."""
-        if not tickers:
+        """Cuadrante del último cierre guardado anterior a `before_as_of`, por ticker."""
+        if not tickers or before_as_of is None:
             return {}
         await self.ensure_schema()
         async with self.pool.acquire() as conn:
@@ -442,13 +471,13 @@ class RelativeStrengthStore:
                 FROM relative_strength_snapshots
                 WHERE owner_chat_id = $1
                   AND protocol_version = $2
-                  AND captured_session < $3
+                  AND as_of_session < $3
                   AND ticker = ANY($4::text[])
-                ORDER BY ticker, captured_session DESC
+                ORDER BY ticker, as_of_session DESC, captured_at DESC
                 """,
                 int(owner_chat_id or 0),
                 RS_PROTOCOL_VERSION,
-                before_session,
+                before_as_of,
                 [str(t).upper() for t in tickers],
             )
         return {str(r["ticker"]): r["quadrant"] for r in records}
