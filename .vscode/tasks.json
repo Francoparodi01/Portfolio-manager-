@@ -1,0 +1,31 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Quantia: git pull main",
+      "type": "process",
+      "command": "git",
+      "args": ["pull", "--ff-only", "origin", "main"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Quantia: deploy telegram_bot",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "up", "-d", "--build", "telegram_bot"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": ["Quantia: git pull main"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Quantia: estado telegram_bot",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "ps", "telegram_bot"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}
