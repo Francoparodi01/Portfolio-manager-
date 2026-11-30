@@ -229,7 +229,7 @@ def test_bot_registers_amplitud_and_keeps_mercado():
 
     assert callable(bot.market_breadth_handler)
     visible = {c for c, _ in bot.BOT_COMMAND_SPECS}
-    assert "amplitud" not in visible and "mercado" in visible
+    assert "amplitud" in visible and "mercado" in visible
     help_text = bot.help_text()
     assert "<code>/amplitud</code>" in help_text and len(help_text) < 4096
     source = (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")

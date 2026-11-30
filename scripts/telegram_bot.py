@@ -34,6 +34,7 @@ import tempfile
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -135,6 +136,26 @@ PORTFOLIO_SYNC_PENDING_KEY = "portfolio_sync_pending"
 NO_AUTO_MENU_ACTIONS = {"settings", "settings_reconfigure"}
 FAST_ACTIONS = {"status"}
 
+SCAN_TYPES_BOT = ("rupturas", "pullback200", "rs", "volumen", "acumulacion")
+SCAN_USAGE = (
+    "Uso: <code>/scan " + " | ".join(SCAN_TYPES_BOT) + "</code>\n"
+    "Rupturas con otra ventana: <code>/scan rupturas ruedas=30</code> (entre 10 y 120)"
+)
+SCAN_RUEDAS_RE = re.compile(r"^ruedas=(\d{1,3})$")
+
+
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "false").strip().lower() in {"1", "true", "yes", "on", "y"}
+
+
+def _fund_shadow_enabled() -> bool:
+    return _env_flag("FUND_SHADOW_ENABLED")
+
+
+def _qeef_telegram_enabled() -> bool:
+    return _env_flag("QEEF_TELEGRAM_ENABLED")
+
+
 BOT_COMMAND_SPECS: list[tuple[str, str]] = [
     ("agente", "Consultar evidencia con el agente"),
     ("menu", "Abrir panel principal"),
@@ -145,18 +166,30 @@ BOT_COMMAND_SPECS: list[tuple[str, str]] = [
     ("analisis_contextual", "Contexto PIT experimental (shadow)"),
     ("events", "Próximos balances"),
     ("ticker", "Análisis por ticker"),
+    ("comparar", "Comparar dos acciones (A B)"),
     ("radar", "Oportunidades experimentales"),
     ("seguimiento", "Evolución de ideas seguidas"),
     ("radar_metricas", "Métricas prospectivas Radar"),
+    ("semana", "Top 10 semanal del radar vs SPY"),
     ("mercado", "Mercado y noticias"),
+    ("amplitud", "Amplitud del mercado y semáforo"),
+    ("rs", "Fuerza relativa de la cartera vs SPY"),
+    ("rotacion", "Rotación sectorial (RRG)"),
+    ("scan", "Scanners: rupturas, pullback200, rs..."),
     ("auditoria", "Auditoría unificada: veredicto y cohortes"),
     ("performance", "Resultados operativos"),
     ("neto", "Neto por análisis"),
     ("ledger", "Libro de decisiones"),
     ("bot_vs_humano", "Bot vs decisiones humanas"),
+    ("cartera_sombra", "Seguir al bot al 100% vs no operar"),
+    ("calibracion", "Calibración decisiones vs outcomes"),
     ("analytics", "Analytics v2: episodios, costos y evidencia"),
     ("status", "Salud del sistema"),
 ]
+if _fund_shadow_enabled():
+    BOT_COMMAND_SPECS.append(("fondo", "Fondo sombra (cartera ficticia)"))
+if _qeef_telegram_enabled():
+    BOT_COMMAND_SPECS.append(("qeef", "Estado QEEF"))
 
 ADMIN_CHAT_IDS: set[int] = {
     int(x)
@@ -784,10 +817,11 @@ def main_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🔎 Ticker", callback_data="ticker_analysis"),
-            InlineKeyboardButton("🔭 Radar", callback_data="radar"),
+            InlineKeyboardButton("⚖️ Comparar", callback_data="compare_prompt"),
         ],
         [
-            InlineKeyboardButton("👁 Seguimiento", callback_data="followed_watchlist"),
+            InlineKeyboardButton("🔭 Radar", callback_data="menu_radar"),
+            InlineKeyboardButton("🌐 Mercado", callback_data="menu_market"),
         ],
         [
             InlineKeyboardButton("📅 Balances", callback_data="upcoming_events"),
@@ -795,8 +829,9 @@ def main_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton("🧪 Auditoría", callback_data="menu_audit"),
-            InlineKeyboardButton("🩺 Estado", callback_data="status"),
-        ]
+            InlineKeyboardButton("🧮 Backtest", callback_data="backtest_menu"),
+        ],
+        [InlineKeyboardButton("🩺 Estado", callback_data="status")],
     ]
     if _multiuser_enabled():
         rows.append(
@@ -814,7 +849,7 @@ def menu_text() -> str:
 
 
 def results_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
+    rows = [
         [
             InlineKeyboardButton("📊 Performance", callback_data="performance"),
             InlineKeyboardButton("📅 Semana", callback_data="weekly_summary"),
@@ -824,20 +859,28 @@ def results_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("⚖️ Bot vs Franco", callback_data="override_audit"),
             InlineKeyboardButton("🧭 Viabilidad", callback_data="viability"),
         ],
-        [InlineKeyboardButton("← Inicio", callback_data="menu_home")],
-    ])
+        [InlineKeyboardButton("🪞 Cartera sombra", callback_data="shadow_portfolio")],
+    ]
+    if _fund_shadow_enabled():
+        rows[-1].append(InlineKeyboardButton("🏦 Fondo sombra", callback_data="fund_shadow"))
+        rows.append([InlineKeyboardButton("🗒 Fondo · resumen semanal", callback_data="fund_shadow_summary")])
+    rows.append([InlineKeyboardButton("← Inicio", callback_data="menu_home")])
+    return InlineKeyboardMarkup(rows)
 
 
 def audit_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🤖 Agente", callback_data="agent_prompt")],
-        [InlineKeyboardButton("📐 Analytics v2", callback_data="analytics_v2")],
+        [InlineKeyboardButton("🧾 Auditoría unificada", callback_data="unified_audit")],
         [
-            InlineKeyboardButton("🧭 Confianza", callback_data="confidence_audit"),
-            InlineKeyboardButton("🔬 Shadow", callback_data="shadow"),
+            InlineKeyboardButton("🤖 Agente", callback_data="agent_prompt"),
+            InlineKeyboardButton("📐 Analytics v2", callback_data="analytics_v2"),
         ],
         [
-            InlineKeyboardButton("📐 Radar métricas", callback_data="radar_metrics"),
+            InlineKeyboardButton("🧭 Confianza", callback_data="confidence_audit"),
+            InlineKeyboardButton("🎯 Calibración", callback_data="calibration"),
+        ],
+        [
+            InlineKeyboardButton("🔬 Shadow", callback_data="shadow"),
             InlineKeyboardButton("📈 Regresión", callback_data="regression"),
         ],
         [
@@ -848,6 +891,58 @@ def audit_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def radar_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🔭 Radar", callback_data="radar"),
+            InlineKeyboardButton("📋 Radar completo", callback_data="radar_full"),
+        ],
+        [
+            InlineKeyboardButton("👁 Seguimiento", callback_data="followed_watchlist"),
+            InlineKeyboardButton("🏁 Top semanal", callback_data="weekly_scorecard"),
+        ],
+        [InlineKeyboardButton("📐 Radar métricas", callback_data="radar_metrics")],
+        [InlineKeyboardButton("← Inicio", callback_data="menu_home")],
+    ])
+
+
+def market_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📰 Mercado y noticias", callback_data="market_context"),
+            InlineKeyboardButton("🌡️ Amplitud", callback_data="market_breadth"),
+        ],
+        [
+            InlineKeyboardButton("📈 RS cartera", callback_data="relative_strength"),
+            InlineKeyboardButton("🔄 Rotación", callback_data="sector_rotation"),
+        ],
+        [InlineKeyboardButton("🔎 Scanners", callback_data="menu_scan")],
+        [InlineKeyboardButton("← Inicio", callback_data="menu_home")],
+    ])
+
+
+SCAN_BUTTON_LABELS: dict[str, str] = {
+    "rupturas": "🚀 Rupturas",
+    "pullback200": "↩️ Pullback 200",
+    "rs": "💪 RS",
+    "volumen": "📢 Volumen",
+    "acumulacion": "🧲 Acumulación",
+}
+
+
+def scan_keyboard() -> InlineKeyboardMarkup:
+    buttons = [
+        InlineKeyboardButton(SCAN_BUTTON_LABELS.get(kind, kind), callback_data=f"scan_{kind}")
+        for kind in SCAN_TYPES_BOT
+    ]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([
+        InlineKeyboardButton("← Mercado", callback_data="menu_market"),
+        InlineKeyboardButton("← Inicio", callback_data="menu_home"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
 def menu_view(action: str) -> tuple[str, InlineKeyboardMarkup] | None:
     if action == "menu_home":
         return menu_text(), main_keyboard()
@@ -855,10 +950,21 @@ def menu_view(action: str) -> tuple[str, InlineKeyboardMarkup] | None:
         return "<b>RESULTADOS</b>", results_keyboard()
     if action == "menu_audit":
         return "<b>AUDITORÍA</b>", audit_keyboard()
+    if action == "menu_radar":
+        return "<b>RADAR</b>\n<i>Exploratorio: no es señal de compra.</i>", radar_keyboard()
+    if action == "menu_market":
+        return "<b>MERCADO</b>\n<i>Solo lectura.</i>", market_keyboard()
+    if action == "menu_scan":
+        return "<b>SCANNERS</b>\n<i>5 nombres por scanner sobre el universo del radar.</i>", scan_keyboard()
     return None
 
 
 def help_text() -> str:
+    fund_lines = (
+        "<code>/fondo</code>: fondo sombra (cartera ficticia); <code>/fondo resumen</code> y <code>/x link</code>.\n"
+        if _fund_shadow_enabled()
+        else ""
+    )
     return (
         "<b>Cómo leer Quantia</b>\n"
         "El bot informa y audita. No ejecuta órdenes.\n\n"
@@ -876,6 +982,7 @@ def help_text() -> str:
         "<code>/amplitud</code>: amplitud del universo del radar y semáforo (lectura).\n"
         "<code>/scan rupturas</code>: scanners (rupturas 55/20 o <code>ruedas=N</code>, pullback200, rs, volumen, acumulacion; lectura).\n"
         "<code>/comparar NVDA AMD</code>: dos acciones lado a lado: RS, tendencia, extensión y setup (lectura).\n"
+        "<code>/rotacion XLK</code>: rotación sectorial SPDR vs SPY (lectura).\n"
         "<code>/mercado</code>: contexto de mercado y noticias.\n"
         "\n<b>Radar y shadow</b>\n"
         "<code>/radar</code>: selección compacta de oportunidades experimentales.\n"
@@ -894,6 +1001,7 @@ def help_text() -> str:
         "\n<b>Auditoría</b>\n"
         "<code>/auditoria</code>: vista única — veredicto, cohortes, bot vs humano, calibración, salud y alertas.\n"
         "<code>/cartera_sombra desde=01/07/2026</code>: tu cartera de esa fecha siguiendo al bot al 100%, vs no operar y SPY.\n"
+        f"{fund_lines}"
         "<code>/agente objetivo</code>: consulta evidencia y entrega una traza auditable.\n"
         "<code>/analytics</code>: Analytics v2 observacional, con episodios y archivo auditable.\n"
         "<code>/confianza</code>: cobertura y confiabilidad operativa.\n"
@@ -2953,6 +3061,31 @@ CALLBACK_ALIASES: dict[str, str] = {
     "menu_home":        "menu_home",
     "menu_results":     "menu_results",
     "menu_audit":       "menu_audit",
+    "menu_radar":       "menu_radar",
+    "menu_market":      "menu_market",
+    "menu_scan":        "menu_scan",
+    # Mercado y scanners (solo lectura)
+    "market_breadth":   "market_breadth",
+    "amplitud":         "market_breadth",
+    "relative_strength": "relative_strength",
+    "rs":               "relative_strength",
+    "sector_rotation":  "sector_rotation",
+    "rotacion":         "sector_rotation",
+    "weekly_scorecard": "weekly_scorecard",
+    "semana":           "weekly_scorecard",
+    "compare_prompt":   "compare_prompt",
+    "comparar":         "compare_prompt",
+    **{f"scan_{kind}": f"scan_{kind}" for kind in SCAN_TYPES_BOT},
+    # Sombras y backtest
+    "shadow_portfolio": "shadow_portfolio",
+    "cartera_sombra":   "shadow_portfolio",
+    "fund_shadow":      "fund_shadow",
+    "fondo":            "fund_shadow",
+    "fund_shadow_summary": "fund_shadow_summary",
+    "backtest_menu":    "backtest_menu",
+    "backtest":         "backtest_menu",
+    "unified_audit":    "unified_audit",
+    "radar_full":       "radar_full",
     # Portfolio
     "portfolio":        "portfolio",
     "current_portfolio":"portfolio",
@@ -3080,6 +3213,16 @@ ACTION_LOADING_TEXT: dict[str, str] = {
     "shadow":        "🔬 Leyendo la última tesis shadow...",
     "regression_audit": "📈 Ejecutando auditoría de regresión...",
     "status":        "🩺 Verificando estado del sistema...",
+    "market_breadth": "🌡️ Midiendo amplitud del mercado...",
+    "relative_strength": "📈 Calculando fuerza relativa vs SPY...",
+    "sector_rotation": "🔄 Calculando rotación sectorial...",
+    "weekly_scorecard": "🗓️ Armando el scorecard semanal...",
+    "compare_prompt": "Abriendo comparación...",
+    **{f"scan_{kind}": f"🔎 Corriendo scan {kind}..." for kind in SCAN_TYPES_BOT},
+    "shadow_portfolio": "🪞 Armando la cartera sombra...",
+    "fund_shadow":   "🏦 Leyendo el fondo sombra...",
+    "fund_shadow_summary": "🏦 Armando el resumen del fondo sombra...",
+    "backtest_menu": "🧮 Abriendo backtest...",
     "settings":      "⚙️ Abriendo configuración...",
     "settings_reconfigure": "⚙️ Preparando reconfiguración...",
 }
@@ -3117,6 +3260,16 @@ async def run_action(action: str, context: ContextTypes.DEFAULT_TYPE, chat_id: i
         "status":         action_status,
         "settings":       action_settings,
         "settings_reconfigure": action_reconfigure_settings,
+        "market_breadth": action_market_breadth,
+        "relative_strength": action_relative_strength,
+        "sector_rotation": action_sector_rotation,
+        "weekly_scorecard": action_weekly_scorecard,
+        "compare_prompt": action_compare_prompt,
+        "shadow_portfolio": action_shadow_portfolio,
+        "fund_shadow":    action_fund_shadow,
+        "fund_shadow_summary": partial(action_fund_shadow, summary=True),
+        "backtest_menu":  action_backtest_menu,
+        **{f"scan_{kind}": partial(action_stock_scan, scan_type=kind) for kind in SCAN_TYPES_BOT},
     }
     fn = dispatch.get(action)
     if fn:
@@ -3207,6 +3360,11 @@ async def backtest_handler(update, context):
     from src.backtesting.telegram import handle
     await handle(update, context)
 
+async def action_backtest_menu(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
+    from src.backtesting.telegram import HELP, keyboard
+    await context.bot.send_message(chat_id=chat_id, text=HELP, reply_markup=keyboard())
+
+
 async def backtest_callback(update, context):
     if not await ensure_allowed_chat(update, context):
         return
@@ -3228,6 +3386,10 @@ async def relative_strength_handler(update: Update, context: ContextTypes.DEFAUL
         return
     chat_id = update.effective_chat.id
     await answer_loading(update, "📈 Calculando fuerza relativa vs SPY...")
+    await action_relative_strength(context, chat_id)
+
+
+async def action_relative_strength(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     report = await run_python_script(
         "scripts/run_relative_strength.py",
         "--no-telegram",
@@ -3243,6 +3405,10 @@ async def market_breadth_handler(update: Update, context: ContextTypes.DEFAULT_T
         return
     chat_id = update.effective_chat.id
     await answer_loading(update, "🌡️ Midiendo amplitud del mercado...")
+    await action_market_breadth(context, chat_id)
+
+
+async def action_market_breadth(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     report = await run_python_script(
         "scripts/run_market_breadth.py",
         "--no-telegram",
@@ -3250,14 +3416,6 @@ async def market_breadth_handler(update: Update, context: ContextTypes.DEFAULT_T
         timeout=300,
     )
     await send_text(context, chat_id, report)
-
-
-SCAN_TYPES_BOT = ("rupturas", "pullback200", "rs", "volumen", "acumulacion")
-SCAN_USAGE = (
-    "Uso: <code>/scan " + " | ".join(SCAN_TYPES_BOT) + "</code>\n"
-    "Rupturas con otra ventana: <code>/scan rupturas ruedas=30</code> (entre 10 y 120)"
-)
-SCAN_RUEDAS_RE = re.compile(r"^ruedas=(\d{1,3})$")
 
 
 async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -3279,15 +3437,40 @@ async def stock_scan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await send_text(context, chat_id, SCAN_USAGE)
         return
     await answer_loading(update, f"🔎 Corriendo scan {args[0]}...")
+    await action_stock_scan(context, chat_id, args[0], extra=extra)
+
+
+async def action_stock_scan(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    scan_type: str,
+    *,
+    extra: list[str] | None = None,
+) -> None:
+    if scan_type not in SCAN_TYPES_BOT:
+        await send_text(context, chat_id, SCAN_USAGE)
+        return
     report = await run_python_script(
         "scripts/run_stock_scan.py",
-        args[0],
-        *extra,
+        scan_type,
+        *(extra or []),
         "--no-telegram",
         *_owner_cli_args(chat_id),
         timeout=300,
     )
     await send_text(context, chat_id, report)
+
+
+async def action_compare_prompt(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
+    await send_text(
+        context,
+        chat_id,
+        "<b>Comparar dos acciones</b>\n"
+        "Mandame los dos tickers con este formato:\n\n"
+        "<code>/comparar NVDA AMD</code>\n\n"
+        "Devuelve RS 1 mes y 63 ruedas, checklist de tendencia, extensión en ATR, "
+        "compresión y RSI14. Es solo lectura.",
+    )
 
 
 COMPARE_USAGE = "Uso: <code>/comparar A B</code> (dos tickers distintos, ej. <code>/comparar NVDA AMD</code>)"
@@ -3347,6 +3530,10 @@ async def weekly_scorecard_handler(update: Update, context: ContextTypes.DEFAULT
         return
     chat_id = update.effective_chat.id
     await answer_loading(update, "🗓️ Armando el scorecard semanal...")
+    await action_weekly_scorecard(context, chat_id)
+
+
+async def action_weekly_scorecard(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     report = await run_python_script(
         "scripts/run_weekly_scorecard.py",
         "--no-telegram",
@@ -3398,11 +3585,20 @@ async def fund_shadow_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not await ensure_allowed_chat(update, context):
         return
     chat_id = int(update.effective_chat.id)
+    args = [a.lower() for a in (context.args or [])]
+    await action_fund_shadow(context, chat_id, summary=bool(args and args[0] in {"resumen", "semana", "reporte"}))
+
+
+async def action_fund_shadow(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    *,
+    summary: bool = False,
+) -> None:
     from src.fund_shadow import jobs as fund_shadow_jobs
 
-    args = [a.lower() for a in (context.args or [])]
     try:
-        if args and args[0] in {"resumen", "semana", "reporte"}:
+        if summary:
             md = await asyncio.to_thread(fund_shadow_jobs.weekly_report_text)
             if not md:
                 await send_text(context, chat_id, FUND_SHADOW_OFF, parse_mode=None)
@@ -3581,7 +3777,7 @@ async def shadow_portfolio_handler(update: Update, context: ContextTypes.DEFAULT
     if not await ensure_allowed_chat(update, context):
         return
     chat_id = update.effective_chat.id
-    args = ["scripts/run_shadow_portfolio.py", "--no-telegram"]
+    desde = None
     raw = " ".join(getattr(context, "args", None) or []).strip().lower()
     if raw:
         match = SHADOW_DATE_RE.match(raw)
@@ -3593,8 +3789,20 @@ async def shadow_portfolio_handler(update: Update, context: ContextTypes.DEFAULT
                 "<code>/cartera_sombra desde=01/07/2026</code>.",
             )
             return
-        args += ["--desde", match.group(1)]
+        desde = match.group(1)
     await answer_loading(update, "🪞 Armando la cartera sombra...")
+    await action_shadow_portfolio(context, chat_id, desde=desde)
+
+
+async def action_shadow_portfolio(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    *,
+    desde: str | None = None,
+) -> None:
+    args = ["scripts/run_shadow_portfolio.py", "--no-telegram"]
+    if desde:
+        args += ["--desde", desde]
     rc, out, err, elapsed = await run_cmd([sys.executable, *args], timeout=300)
     if rc != 0:
         await send_text(
@@ -3640,6 +3848,17 @@ async def sector_rotation_handler(update: Update, context: ContextTypes.DEFAULT_
             await send_text(context, chat_id, ROTATION_USAGE)
             return
     await answer_loading(update, "🔄 Calculando rotación sectorial...")
+    await action_sector_rotation(context, chat_id, sector=sector, dates=dates)
+
+
+async def action_sector_rotation(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    *,
+    sector: str | None = None,
+    dates: dict[str, str] | None = None,
+) -> None:
+    dates = dates or {}
     out_dir = Path(tempfile.mkdtemp(prefix="rotacion_"))
     args = ["scripts/run_sector_rotation.py", "--quiet", "--out", str(out_dir)]
     if sector:

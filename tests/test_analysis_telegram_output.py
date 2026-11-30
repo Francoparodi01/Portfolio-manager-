@@ -277,18 +277,26 @@ def test_native_command_menu_keeps_only_primary_workflows():
         "analisis_contextual",
         "events",
         "ticker",
+        "comparar",
         "radar",
         "seguimiento",
         "radar_metricas",
+        "semana",
         "mercado",
+        "amplitud",
+        "rs",
+        "rotacion",
+        "scan",
         "auditoria",
         "performance",
         "neto",
         "ledger",
         "bot_vs_humano",
+        "cartera_sombra",
+        "calibracion",
         "analytics",
         "status",
-    } == visible
+    } == visible - {"fondo", "qeef"}
     assert {
         "analisis_test",
         "analisis",
@@ -352,9 +360,22 @@ def test_upcoming_events_refreshes_sources_before_rendering():
 
 
 def test_all_menu_callbacks_are_routable():
-    from scripts.telegram_bot import audit_keyboard, results_keyboard
+    from scripts.telegram_bot import (
+        audit_keyboard,
+        market_keyboard,
+        radar_keyboard,
+        results_keyboard,
+        scan_keyboard,
+    )
 
-    keyboards = [main_keyboard(), results_keyboard(), audit_keyboard()]
+    keyboards = [
+        main_keyboard(),
+        results_keyboard(),
+        audit_keyboard(),
+        radar_keyboard(),
+        market_keyboard(),
+        scan_keyboard(),
+    ]
     callbacks = {
         button.callback_data
         for keyboard in keyboards
@@ -604,3 +625,67 @@ def test_exploratory_keyboard_skips_rejected_candidates():
     assert len(keyboard.inline_keyboard) == 1
     assert keyboard.inline_keyboard[0][0].text == "Seguir LMT · A"
     assert keyboard.inline_keyboard[0][0].callback_data == "re:follow:1"
+
+
+def test_every_menu_button_reaches_a_view_or_an_action(monkeypatch):
+    import asyncio
+
+    import scripts.telegram_bot as bot
+
+    monkeypatch.setenv("FUND_SHADOW_ENABLED", "true")
+    keyboards = [
+        bot.main_keyboard(),
+        bot.results_keyboard(),
+        bot.audit_keyboard(),
+        bot.radar_keyboard(),
+        bot.market_keyboard(),
+        bot.scan_keyboard(),
+    ]
+    callbacks = {
+        button.callback_data
+        for keyboard in keyboards
+        for row in keyboard.inline_keyboard
+        for button in row if button.callback_data
+    }
+    assert {"fund_shadow", "fund_shadow_summary", "shadow_portfolio", "backtest_menu"} <= callbacks
+    assert {f"scan_{kind}" for kind in bot.SCAN_TYPES_BOT} <= callbacks
+
+    called: list[str] = []
+    unknown: list[str] = []
+
+    def recorder(name):
+        async def _fn(context, chat_id, **kwargs):
+            called.append(name)
+        return _fn
+
+    for name in dir(bot):
+        if name.startswith("action_"):
+            monkeypatch.setattr(bot, name, recorder(name))
+
+    async def fake_send_text(context, chat_id, text, *a, **k):
+        unknown.append(text)
+
+    monkeypatch.setattr(bot, "send_text", fake_send_text)
+
+    for raw in sorted(callbacks):
+        action = bot.CALLBACK_ALIASES[raw]
+        if bot.menu_view(action) is not None:
+            continue
+        before = len(called)
+        asyncio.run(bot.run_action(action, None, 1))
+        assert len(called) == before + 1, raw
+    assert unknown == []
+
+
+def test_fund_shadow_buttons_follow_flag(monkeypatch):
+    import scripts.telegram_bot as bot
+
+    def callbacks():
+        return {
+            b.callback_data for row in bot.results_keyboard().inline_keyboard for b in row
+        }
+
+    monkeypatch.setenv("FUND_SHADOW_ENABLED", "false")
+    assert "fund_shadow" not in callbacks()
+    monkeypatch.setenv("FUND_SHADOW_ENABLED", "true")
+    assert "fund_shadow" in callbacks()

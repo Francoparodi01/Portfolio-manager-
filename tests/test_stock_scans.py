@@ -210,7 +210,7 @@ def test_bot_registers_scan_with_usage_and_keeps_native_menu():
 
     assert callable(bot.stock_scan_handler)
     assert bot.SCAN_TYPES_BOT == sc.SCAN_TYPES
-    assert "scan" not in {c for c, _ in bot.BOT_COMMAND_SPECS}
+    assert "scan" in {c for c, _ in bot.BOT_COMMAND_SPECS}
     assert "<code>/scan rupturas</code>" in bot.help_text() and len(bot.help_text()) < 4096
     assert 'CommandHandler("scan",' in (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")
 
