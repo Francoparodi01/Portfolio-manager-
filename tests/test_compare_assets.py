@@ -104,7 +104,7 @@ def test_bot_registers_comparar_and_keeps_native_menu():
     import scripts.telegram_bot as bot
 
     assert callable(bot.compare_assets_handler)
-    assert "comparar" not in {c for c, _ in bot.BOT_COMMAND_SPECS}
+    assert "comparar" in {c for c, _ in bot.BOT_COMMAND_SPECS}
     assert bot.COMPARE_TICKER_RE.match("BRK-B") and not bot.COMPARE_TICKER_RE.match("<b>")
     assert "<code>/comparar NVDA AMD</code>" in bot.help_text() and len(bot.help_text()) < 4096
     assert 'CommandHandler("comparar",' in (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")

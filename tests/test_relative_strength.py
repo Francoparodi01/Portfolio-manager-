@@ -335,7 +335,7 @@ def test_bot_registers_rs_without_changing_native_menu():
     import scripts.telegram_bot as bot
 
     assert callable(bot.relative_strength_handler)
-    assert "rs" not in {c for c, _ in bot.BOT_COMMAND_SPECS}
+    assert "rs" in {c for c, _ in bot.BOT_COMMAND_SPECS}
     help_text = bot.help_text()
     assert "<code>/rs</code>" in help_text and len(help_text) < 4096
     source = (ROOT / "scripts/telegram_bot.py").read_text(encoding="utf-8")

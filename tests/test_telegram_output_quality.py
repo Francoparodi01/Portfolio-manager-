@@ -153,10 +153,11 @@ def test_main_menu_prioritizes_common_actions_and_groups_secondary_views(monkeyp
 
     assert labels == [
         ["💼 Cartera", "🧠 Plan"],
-        ["🔎 Ticker", "🔭 Radar"],
-        ["👁 Seguimiento"],
+        ["🔎 Ticker", "⚖️ Comparar"],
+        ["🔭 Radar", "🌐 Mercado"],
         ["📅 Balances", "📊 Resultados"],
-        ["🧪 Auditoría", "🩺 Estado"],
+        ["🧪 Auditoría", "🧮 Backtest"],
+        ["🩺 Estado"],
     ]
 
 
