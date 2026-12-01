@@ -150,8 +150,9 @@ class Runner:
     lista (universo < 20), reintenta al día siguiente. Todas las carteras comparten las fechas.
     """
 
-    def __init__(self, books: dict):
+    def __init__(self, books: dict, hold: int = HOLD):
         self.books = books
+        self.hold = hold
         self.i = -1
         self.last_signal = None
 
@@ -166,7 +167,7 @@ class Runner:
                 book.rebalance(book.pending, px, fresh)
                 book.pending = None
         navs = {name: book.equity(px) for name, book in self.books.items()}
-        if self.last_signal is None or self.i - self.last_signal >= HOLD:
+        if self.last_signal is None or self.i - self.last_signal >= self.hold:
             plan = signal_fn()
             if plan:
                 for name, targets in plan.items():
