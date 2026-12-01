@@ -52,7 +52,9 @@ class Book:
         self.band = band
         self.traded = 0.0
         self.trades = 0
-        self.pending = None          # lista de (clave, peso) o None; peso None = igual peso
+        self.deferred = 0            # operaciones postergadas por falta de precio del día (modo estricto)
+        self.carry: set = set()      # ventas pendientes de papeles que salieron sin precio del día
+        self.pending = None          # lista de (clave, peso[, banda]) o None; peso None = igual peso
 
     def equity(self, px: dict) -> float:
         return self.cash + sum(q * px[s] for s, q in self.qty.items() if _ok(px.get(s)))
@@ -66,42 +68,72 @@ class Book:
 
     def liquidate(self, key, price) -> None:
         """Deslistamiento (ciclo de vida de LEAN): se vende todo al último precio, con costo."""
+        self.carry.discard(key)
         if key in self.qty and _ok(price):
             val = self.qty.pop(key) * price
             self.cash += val * (1 - self.cost_side)
             self._log(val)
 
-    def rebalance(self, targets, px: dict) -> None:
-        """`targets`: lista ordenada de (clave, peso). Peso None en todas = igual peso entre los que tienen precio.
+    def _sell_all(self, s, price) -> None:
+        val = self.qty.pop(s) * price
+        self.cash += val * (1 - self.cost_side)
+        self._log(val)
+
+    def flush_carry(self, px: dict, fresh) -> None:
+        """Modo estricto: vende los papeles que salieron de la lista apenas tienen precio del día."""
+        for s in list(self.carry):
+            if s not in self.qty:
+                self.carry.discard(s)
+            elif s in fresh and _ok(px.get(s)):
+                self._sell_all(s, px[s])
+                self.carry.discard(s)
+
+    def rebalance(self, targets, px: dict, fresh=None) -> None:
+        """`targets`: lista ordenada de (clave, peso) o (clave, peso, banda). Peso None = igual peso entre
+        los que tienen precio; banda None = la del libro.
 
         Mismo orden que `momentum_shadow.simulate`: ventas de los que salen, recortes, compras limitadas
         por el efectivo. Los que siguen solo se ajustan si se desvían más que la banda.
+
+        `fresh=None` replica Quantia (opera con el último precio aunque sea viejo). Con `fresh` (conjunto de
+        claves con cierre del día), nada se opera a precio viejo: las ventas de los que salen se postergan
+        hasta que haya precio y las compras/recortes de esa clave se saltean (el efectivo queda).
         """
         c = self.cost_side
-        valid = [(s, w) for s, w in targets if _ok(px.get(s))]
+        valid = [(t[0], t[1], t[2] if len(t) > 2 else None) for t in targets if _ok(px.get(t[0]))]
         equity = self.equity(px)
         n = len(valid)
-        tgt = {s: (equity / n if w is None else equity * w) for s, w in valid} if n else {}
-        keys = [s for s, _ in valid]
+        tgt = {s: (equity / n if w is None else equity * w) for s, w, _ in valid} if n else {}
+        band = {s: (self.band if b is None else b) for s, _, b in valid}
+        keys = [s for s, _, _ in valid]
+        self.carry -= set(tgt)
+
+        def tradable(s) -> bool:
+            if fresh is None or s in fresh:
+                return True
+            self.deferred += 1
+            return False
+
         for s in list(self.qty):
             if s not in tgt and _ok(px.get(s)):
-                val = self.qty.pop(s) * px[s]
-                self.cash += val * (1 - c)
-                self._log(val)
+                if tradable(s):
+                    self._sell_all(s, px[s])
+                else:
+                    self.carry.add(s)
         for s in keys:
             target, cur = tgt[s], self.qty.get(s, 0.0) * px[s]
-            if s in self.qty and target and abs(target - cur) / target <= self.band:
+            if s in self.qty and target and abs(target - cur) / target <= band[s]:
                 continue
-            if cur > target:
+            if cur > target and tradable(s):
                 self.qty[s] -= (cur - target) / px[s]
                 self.cash += (cur - target) * (1 - c)
                 self._log(cur - target)
         for s in keys:
             target, cur = tgt[s], self.qty.get(s, 0.0) * px[s]
-            if s in self.qty and target and abs(target - cur) / target <= self.band:
+            if s in self.qty and target and abs(target - cur) / target <= band[s]:
                 continue
             diff = min(target - cur, self.cash / (1 + c))
-            if diff > 1e-6:
+            if diff > 1e-6 and tradable(s):
                 self.qty[s] = self.qty.get(s, 0.0) + diff / px[s]
                 self.cash -= diff * (1 + c)
                 self._log(diff)
@@ -123,12 +155,15 @@ class Runner:
         self.i = -1
         self.last_signal = None
 
-    def step(self, px: dict, signal_fn) -> dict:
-        """`px`: precio con ffill por clave. `signal_fn()` -> {nombre_cartera: targets} o {} si no hay lista."""
+    def step(self, px: dict, signal_fn, fresh=None) -> dict:
+        """`px`: precio con ffill por clave. `signal_fn()` -> {nombre_cartera: targets} o {} si no hay lista.
+        `fresh`: claves con cierre del día (modo estricto); None = como Quantia."""
         self.i += 1
         for book in self.books.values():
+            if fresh is not None:
+                book.flush_carry(px, fresh)
             if book.pending is not None and self.i > 0:
-                book.rebalance(book.pending, px)
+                book.rebalance(book.pending, px, fresh)
                 book.pending = None
         navs = {name: book.equity(px) for name, book in self.books.items()}
         if self.last_signal is None or self.i - self.last_signal >= HOLD:

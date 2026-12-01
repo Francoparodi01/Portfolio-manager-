@@ -43,7 +43,7 @@ Desde ese commit no se cambian reglas, universos, criterios ni ventanas. Copia e
 
 ## P2: riesgo
 - Candidata: MOM al 100%.
-- **Única alternativa:** MIX = 50% SPY + 0,5/k en cada nombre de la lista, con las mismas fechas, la misma banda y los mismos costos.
+- **Única alternativa:** MIX = 50% SPY + 0,5/k en cada nombre de la lista, con las mismas fechas y los mismos costos. SPY vuelve exacto a 50% en cada rebalanceo (sin banda); los nombres usan la banda de 25% (enmienda 1).
 - **SPY de referencia:** comprado y mantenido, sin costo (conservador contra MOM).
 - **Sharpe:** √252 · media / desvío (ddof=1) de los retornos diarios simples, con tasa libre de riesgo 0%.
 - **Calmar:** CAGR / |caída máxima| sobre el NAV diario.
@@ -72,3 +72,25 @@ Desde ese commit no se cambian reglas, universos, criterios ni ventanas. Copia e
 - C − B = sesgo de usar supervivientes.
 - A − C = efecto del radar (mezcla varias cosas).
 - B' contra B = sensibilidad a la fuente de la membresía.
+
+## Enmienda 1 (01/12/2026, ~19:30 ART, antes de correr cualquier cosa en QuantConnect)
+Sale de la revisión externa de la rama. No cambia la hipótesis, la regla de selección ni los umbrales de C1 y C2.
+
+1. **Precios viejos:** LEAN corre en modo estricto (`strict_prices=1`): nada se opera a un precio que no sea el cierre del día.
+   - Si una clave no tiene cierre en t+1, no se compra ni se recorta, y el efectivo queda.
+   - Si sale de la lista, se vende con su próximo cierre.
+   - `deferred` cuenta cuántas veces pasó.
+   - `strict_prices=0` reproduce Quantia y sirve solo para diagnosticar P0. *La cartera en papel de Quantia tiene el mismo comportamiento; no se toca (producción congelada).*
+2. **MIX:** SPY vuelve exacto a 50% en cada rebalanceo (antes la banda de 25% le permitía quedar en ~58–62%).
+3. **C3 sin cambio de variante:** la variante candidata sale de la corrida principal (MOM si pasa C2; si no, MIX si pasa C2b). Esa misma variante tiene que pasar C1 y su criterio de riesgo en las tres corridas de C3.
+4. **Compuertas obligatorias antes del veredicto (`v5_decide.py`):**
+   - P0 de datos pasado (Jaccard mediana ≥ 0,90 y mismas fechas).
+   - `hist_lag = 0`.
+   - Cobertura de la membresía fja en LEAN con mediana ≥ 98% y mínima ≥ 95%, en la principal y en las de C3.
+5. **Identidad de las corridas:** universo + costo + deslistadas + inicio + fin. Solo deciden las de ventana completa; el smoke no puede pisar a la principal.
+6. **P0 tiene dos partes:**
+   - (a) paridad Quantia–LEAN.
+   - (b) reconciliación original: diagnóstico +188% contra historia +162% con el mismo costo, en `scripts/v5_reconcile_diag.py`, con puentes de a una diferencia (mirar el futuro, modelo de costos, NAV diario, banda).
+   - (b) no se da por cerrada por pasar (a).
+
+**Deslistadas, sin cambios:** se mantiene lo acordado en el último protocolo. LEAN no informa el motivo del deslistamiento (desempeño o adquisición), así que aplicar −30% solo a los deslistamientos por desempeño no es reproducible. El caso base es el ciclo de vida real (venta al último precio). El estrés de −30% y −100% castiga todas las deslistadas, también las adquisiciones, así que es más exigente que lo propuesto originalmente, no menos.

@@ -62,32 +62,65 @@ def test_criteria_and_bootstrap_shapes():
     assert b["cagr_mom_ew"]["lo"] <= b["cagr_mom_ew"]["hi"]
 
 
-def _run(universe, cost, stress, c1, c2, c2b, lo=0.01):
-    s = {"universe": universe, "cost_side": cost, "delist_stress": stress, "first": "2017-01-03",
-         "last": "2026-11-30", "summary": {"full": {"MOM": {"cagr": 0.14}}},
+def _run(universe, cost, stress, c1, c2, c2b, lo=0.01, end="2026-11-30", cov=0.99, lag=0):
+    s = {"universe": universe, "cost_side": cost, "delist_stress": stress, "start": "2017-01-03", "end": end,
+         "first": "2017-01-03", "last": end, "hist_lag": lag,
+         "pit_coverage": {"min": cov - 0.01, "median": cov, "signals": 120},
+         "summary": {"full": {"MOM": {"cagr": 0.14}}},
          "criteria": {"C1": c1, "C2": c2, "C2b": c2b, "excess_vs_ew": 0.03, "excess_p1": 0.01, "excess_p2": 0.02},
          "bootstrap": {"cagr_mom_ew": {"lo": lo, "hi": 0.05, "p_pos": 0.9}}}
     return "x V5SUMMARY|" + json.dumps(s)
+
+
+REB = "t V5REB|2017-01-03|1000000.00|AAA BBB CCC\nt V5REB|2017-02-02|1010000.00|AAA BBB CCC"
+QCSV = "signal,nav_mom,names\n2017-01-03,1000000.00,AAA BBB CCC\n2017-02-02,1010000.00,AAA BBB CCC\n"
+C3 = [("SP500_PIT", 0.01, "BASE"), ("SP500_PIT", 0.0075, -0.3), ("SP500_PIT", 0.0075, -1.0)]
+
+
+def _decide(tmp_path, lines, p0=True):
+    f = tmp_path / "log.txt"
+    radar = [REB, _run("RADAR_FIXED", 0.0075, "BASE", True, True, True)] if p0 else []
+    f.write_text("\n".join(radar + lines))
+    q = tmp_path / "q.csv"
+    q.write_text(QCSV)
+    return D.decide(D.load([f]), q)
 
 
 @pytest.mark.parametrize("c1,c2,c2b,extra,expected", [
     (False, True, True, [], "rechaza v5"),
     (True, False, False, [], "BUY por defecto = SPY"),
     (True, True, False, [], "falta C3"),
-    (True, True, False, [("SP500_PIT", 0.01, "BASE"), ("SP500_PIT", 0.0075, -0.3), ("SP500_PIT", 0.0075, -1.0)],
-     "papel prospectivo"),
+    (True, True, False, [(u, c, s, True, True, False) for u, c, s in C3], "MOM pasa C1, C2 y C3"),
+    (True, False, True, [(u, c, s, True, False, True) for u, c, s in C3], "MIX pasa C1, C2b y C3"),
+    # C3 no puede cambiar de variante: la principal pasa por MOM (C2) y las de robustez solo por MIX (C2b).
+    (True, True, False, [(u, c, s, True, False, True) for u, c, s in C3], "MOM no sostiene"),
 ])
 def test_decision_branches(tmp_path, c1, c2, c2b, extra, expected):
-    lines = [_run("SP500_PIT", 0.0075, "BASE", c1, c2, c2b)] + [_run(u, c, s, True, True, False) for u, c, s in extra]
-    f = tmp_path / "log.txt"
-    f.write_text("\n".join(lines))
-    assert expected in D.decide(D.load([f]))
+    lines = [_run("SP500_PIT", 0.0075, "BASE", c1, c2, c2b)] + [_run(*e) for e in extra]
+    assert expected in _decide(tmp_path, lines)
+
+
+def test_smoke_does_not_override_primary(tmp_path):
+    lines = [_run("SP500_PIT", 0.0075, "BASE", False, False, False),
+             _run("SP500_PIT", 0.0075, "BASE", True, True, True, end="2017-06-30")]
+    assert "rechaza v5" in _decide(tmp_path, lines)
+    lines.reverse()
+    assert "rechaza v5" in _decide(tmp_path, lines)
+
+
+@pytest.mark.parametrize("kwargs,p0,expected", [
+    ({}, False, "P0: falta"),
+    ({"cov": 0.90}, True, "cobertura insuficiente"),
+    ({"lag": 2}, True, "historia desfasada"),
+])
+def test_gates_block_verdict(tmp_path, kwargs, p0, expected):
+    out = _decide(tmp_path, [_run("SP500_PIT", 0.0075, "BASE", True, True, True, **kwargs)], p0=p0)
+    assert "Sin veredicto" in out and expected in out
 
 
 def test_weak_evidence_flag(tmp_path):
-    f = tmp_path / "log.txt"
-    f.write_text(_run("SP500_PIT", 0.0075, "BASE", True, False, False, lo=-0.01))
-    assert "Evidencia estadística débil" in D.decide(D.load([f]))
+    out = _decide(tmp_path, [_run("SP500_PIT", 0.0075, "BASE", True, False, False, lo=-0.01)])
+    assert "Evidencia estadística débil" in out
 
 
 def test_compare_p0_detects_first_divergence(tmp_path):
@@ -99,3 +132,14 @@ def test_compare_p0_detects_first_divergence(tmp_path):
     assert r["common"] == 2 and r["identical"] == 0.5
     assert r["first"][0] == "2017-02-02" and r["first"][2] == ["DDD"]
     assert r["period_ret_diff_mean"] == pytest.approx(-0.002)
+
+
+def test_reconcile_control_matches_diagnostic():
+    """El puente D0' (reimplementación) reproduce buy_triggers.momentum_backtest exacto: los puentes son creíbles."""
+    from tests.test_v5_engine_parity import synthetic_panel
+
+    R = _load(ROOT / "scripts" / "v5_reconcile_diag.py", "v5_reconcile_t")
+    close = synthetic_panel(5, n_syms=60, n_days=1100)
+    rows = dict(R.reconcile(close, str(close.index[300].date()), str(close.index[1000].date())))
+    assert rows["D0' reimplementación (control)"]["total"] == pytest.approx(rows["D0 diagnóstico tal cual"]["total"])
+    assert set(rows) >= {"D1 sin mirar el futuro", "D2 + costo sobre notional", "E2 diario banda 25% (= papel)"}

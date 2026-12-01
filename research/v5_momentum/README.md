@@ -12,7 +12,8 @@ research/v5_momentum/
   build_sp500_pit.py  regenera sp500_pit.py (no hace falta)
 scripts/v5_quantia_radar.py   P0: congela el radar y corre Quantia en la misma ventana
 scripts/v5_compare_p0.py      P0: LEAN vs Quantia (Jaccard por rebalanceo, primera divergencia)
-scripts/v5_decide.py          tabla de corridas y decisión pre-registrada
+scripts/v5_reconcile_diag.py  P0 (b): diagnóstico +188% vs historia +162%, puente por puente
+scripts/v5_decide.py          tabla de corridas, compuertas (P0, cobertura, hist_lag) y decisión
 ```
 
 ## 1. Pull y tests (local)
@@ -31,7 +32,7 @@ Si la DB corre en Docker, usá el mismo entorno que `run_momentum.py` (por ejemp
 ## 3. Proyecto en QuantConnect (web, plan gratis)
 1. En quantconnect.com, andá a Algorithm Lab → **Create new algorithm** → Python, y nombralo `v5_momentum`.
 2. Reemplazá `main.py` y agregá los archivos `engine.py`, `stats.py`, `sp500_pit.py` y `radar.py`, copiados tal cual desde `research/v5_momentum/lean/`.
-3. En la pestaña **Parameters**, creá estos parámetros: `universe`, `cost_side`, `delist_stress`, `bootstrap_reps`, `start` y `end`.
+3. En la pestaña **Parameters**, creá estos parámetros: `universe`, `cost_side`, `delist_stress`, `bootstrap_reps`, `start`, `end` y `strict_prices`.
 
 Alternativa con CLI: `pip install lean`, `lean login`, copiar la carpeta a un proyecto y correr `lean cloud backtest <proyecto> --push`.
 
@@ -54,9 +55,11 @@ Alternativa con CLI: `pip install lean`, `lean login`, copiar la carpeta a un pr
 
 ## 5. P0 y decisión (local)
 ```
+python scripts/v5_reconcile_diag.py           # P0 (b): no necesita LEAN, se puede correr antes
 python scripts/v5_compare_p0.py outputs/v5/lean/radar_base.txt
 python scripts/v5_decide.py outputs/v5/lean/*.txt
 ```
+Si P0 no pasa, la cobertura queda baja o hay `hist_lag`, `v5_decide.py` no da veredicto y dice qué falta. Si P0 de datos falla por NAV y no por listas, repetir la corrida 1 con `strict_prices=0`: es lo que separa datos de modo de ejecución.
 - `v5_compare_p0.py` falla (exit 1): no se juzga v5. Primero se diagnostica la primera divergencia.
 - `v5_decide.py` imprime la tabla de todas las corridas, C1/C2/C2b/C3, los IC del bootstrap y la decisión.
 

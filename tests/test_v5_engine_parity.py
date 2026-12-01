@@ -98,3 +98,32 @@ def test_mix_weights_and_haircut():
     book.haircut("B", -1.0)
     assert "B" not in book.qty
     assert book.equity(px) == pytest.approx(750)
+
+
+def test_mix_spy_returns_exactly_to_half():
+    """La banda no aplica a SPY en MIX: después de una suba de SPY, el rebalanceo lo deja en 50%."""
+    book = E.Book(1000.0, cost_side=0.0075)
+    px = {"SPY": 100.0, "A": 10.0, "B": 10.0}
+    targets = [("SPY", 0.5, 0.0), ("A", 0.25), ("B", 0.25)]
+    book.rebalance(targets, px)
+    px = {"SPY": 160.0, "A": 10.0, "B": 10.0}            # SPY pesa ~61,5%: dentro de la banda de 25%
+    book.rebalance(targets, px)
+    w = book.qty["SPY"] * px["SPY"] / book.equity(px)
+    assert w == pytest.approx(0.5, abs=0.003)            # solo se aparta por los costos de la operación
+
+
+def test_strict_mode_never_trades_stale_prices():
+    book = E.Book(1000.0, cost_side=0.0)
+    book.rebalance([("A", None), ("B", None)], {"A": 10.0, "B": 10.0})
+    # Señal nueva: sale B, entra C. Hoy ni B ni C tienen cierre: px trae precios viejos.
+    book.rebalance([("A", None), ("C", None)], {"A": 10.0, "B": 12.0, "C": 5.0}, fresh={"A"})
+    assert book.qty == {"A": 50.0, "B": 50.0} and book.carry == {"B"} and book.deferred == 1
+    # Al día siguiente B tiene cierre: se vende a ESE precio (11), no al viejo (12).
+    book.flush_carry({"A": 10.0, "B": 11.0, "C": 5.0}, fresh={"A", "B"})
+    assert "B" not in book.qty and not book.carry
+    assert book.cash == pytest.approx(550.0)
+    # Sin modo estricto (Quantia) habría vendido B a 12 el día de la señal.
+    q = E.Book(1000.0, cost_side=0.0)
+    q.rebalance([("A", None), ("B", None)], {"A": 10.0, "B": 10.0})
+    q.rebalance([("A", None), ("C", None)], {"A": 10.0, "B": 12.0, "C": 5.0})
+    assert "B" not in q.qty and q.qty["C"] * 5.0 == pytest.approx(550.0)

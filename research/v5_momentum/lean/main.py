@@ -3,12 +3,13 @@ from AlgorithmImports import *
 # endregion
 """v5 · P0/P1/P2 en QuantConnect (LEAN). Pre-registro: claude/v5-momentum-preregistro-2026-12-01.md
 
-No opera: LEAN solo aporta precios, universo y deslistamientos. Las carteras se llevan con el motor puro
+No opera: LEAN solo aporta precios, universo y deslistamientos. Nada se opera a precio viejo: una
+clave sin cierre del día no se compra ni se recorta, y si sale de la lista se vende con el próximo cierre. Las carteras se llevan con el motor puro
 `engine.py` (el mismo que replica `momentum_shadow.simulate` al 100%), así no hay diferencias de fills.
 
 Carteras en la misma corrida y en las mismas fechas:
 - MOM: regla A (top 10% por retorno t−252→t−21, igual peso, cada 21 ruedas, banda 25%, cierre t+1).
-- MIX: 50% SPY + 50% la lista de MOM (pesos 0,5/k), mismas fechas, misma banda.
+- MIX: SPY vuelve exacto a 50% en cada rebalanceo; la otra mitad es la lista de MOM (0,5/k, banda 25%).
 - EW:  igual peso de todo el universo elegible del día (contrafáctico de C1).
 - SPY: comprado y mantenido, sin costo (referencia de C2).
 
@@ -17,6 +18,7 @@ Parámetros (pestaña Parameters del proyecto):
 - cost_side: 0.0075 | 0.01                                                (default 0.0075)
 - delist_stress: BASE | -0.30 | -1.00                                     (default BASE)
 - bootstrap_reps: 10000 (0 = sin bootstrap)    start / end: 2017-01-03 / 2026-11-30
+- strict_prices: 1 (default; nada a precio viejo) | 0 (como Quantia, solo para diagnosticar P0)
 Salida en Logs: V5INFO, V5WARN, V5REB|fecha|nav_mom|nombres, V5SUMMARY|json.
 """
 import bisect
@@ -72,6 +74,7 @@ class V5Momentum(QCAlgorithm):
         stress = self._param("delist_stress", "BASE").upper()
         self.stress = None if stress == "BASE" else float(stress)
         self.reps = int(self._param("bootstrap_reps", "10000"))
+        self.strict = self._param("strict_prices", "1") != "0"     # 0 = como Quantia (solo diagnóstico P0)
         self.start_s = self._param("start", "2017-01-03")
         self.end_s = self._param("end", "2026-11-30")
         sd = datetime.strptime(self.start_s, "%Y-%m-%d")
@@ -210,10 +213,12 @@ class V5Momentum(QCAlgorithm):
                                                  " ".join(self._label(s) for s in names)))
             k = len(names)
             return {"MOM": [(s, None) for s in names],
-                    "MIX": [(self.spy, 0.5)] + [(s, 0.5 / k) for s in names],
+                    # SPY vuelve exacto al 50% en cada rebalanceo (banda 0); los nombres siguen la regla A.
+                    "MIX": [(self.spy, 0.5, 0.0)] + [(s, 0.5 / k) for s in names],
                     "EW": [(s, None) for s in ew]}
 
-        navs = self.runner.step(self.px, signal_fn)
+        # Modo estricto: nada se opera a precio viejo (solo claves con cierre hoy).
+        navs = self.runner.step(self.px, signal_fn, fresh=set(today) if self.strict else None)
         self.dates.append(session)
         for k, v in navs.items():
             self.navs[k].append(v)
@@ -256,13 +261,15 @@ class V5Momentum(QCAlgorithm):
         if len(self.dates) < 300:
             self.log(f"V5WARN|corrida corta ({len(self.dates)} ruedas): sin resumen completo")
         series = {"MOM": self.navs["MOM"], "EW": self.navs["EW"], "MIX": self.navs["MIX"], "SPY": self.spy_px}
-        out = {"universe": self.kind, "cost_side": self.cost,
+        out = {"universe": self.kind, "cost_side": self.cost, "start": self.start_s, "end": self.end_s,
+               "strict_prices": self.strict,
                "delist_stress": "BASE" if self.stress is None else self.stress,
                "sessions": len(self.dates), "first": str(self.dates[0]) if self.dates else None,
                "last": str(self.dates[-1]) if self.dates else None, "hist_lag": self.hist_lag,
                "delisted_held": len(self.delisted), "pit_source": PIT.SOURCE, "pit_last": PIT.LAST_DATE,
                "turnover": {k: b.traded / CAPITAL for k, b in self.books.items()},
-               "trades": {k: b.trades for k, b in self.books.items()}}
+               "trades": {k: b.trades for k, b in self.books.items()},
+               "deferred": {k: b.deferred for k, b in self.books.items()}}
         if self.coverage:
             cov = sorted(self.coverage)
             out["pit_coverage"] = {"min": cov[0], "median": cov[len(cov) // 2], "signals": len(cov)}
