@@ -29,10 +29,20 @@ def risk_exempt(decision, signal=None, *, gate=None, blocked_trade_tickers=None)
                 'concentraci','corporat','inválid','invalid','data_quality','blocked','precio no comparable'))
 
 
-def install_rotation_policy(engine, spec, book, clock):
+def install_rotation_policy(engine, spec, book, clock, *, evidence=None, event_calendar=None):
     options = rotation_overrides(spec)
     if options == ROTATION_DEFAULTS:
         return None
+    calendar = None
+    if options['buy_gate'] == 'EVENTO':
+        # BUY solo si el papel tuvo un evento de precio (ruptura, pullback, RS) en las ruedas
+        # completas previas al corte; definición única con /ashadow (src/analysis/buy_triggers).
+        calendar = event_calendar
+        if calendar is None:
+            from src.analysis.buy_triggers import USD_OHLCV_FILE, EventCalendar
+            if evidence is None:
+                raise ValueError('buy_gate=EVENTO necesita la captura USD del backtest')
+            calendar = EventCalendar.from_file(evidence/USD_OHLCV_FILE)
     from src.analysis.execution_planner import MIN_WEIGHT_DELTA, derive_decision_intents, reconcile_funding
     from src.analysis.enums import DecisionType
     sessions = {day:i for i,day in enumerate(spec['sessions'])}
@@ -60,9 +70,17 @@ def install_rotation_policy(engine, spec, book, clock):
                 return sessions[clock().astimezone(art).date().isoformat()]-sessions[day]
         return None
 
-    def record(ticker, policy, elapsed=None):
+    def record(ticker, policy, elapsed=None, **extra):
         audit.append(dict(cutoff=clock().isoformat(),ticker=ticker,policy=policy,
-                          elapsed_sessions=elapsed))
+                          elapsed_sessions=elapsed,**extra))
+
+    def gate_blocks(ticker):
+        """True si buy_gate=EVENTO y el papel no tuvo evento; registra pase o bloqueo."""
+        if calendar is None:
+            return False
+        events = calendar.triggers_for(ticker, clock().astimezone(art).date())
+        record(ticker, 'buy_gate_pass' if events else 'buy_gate', triggers=events)
+        return not events
 
     @wraps(native_derive)
     def derive(*args, **kwargs):
@@ -87,6 +105,8 @@ def install_rotation_policy(engine, spec, book, clock):
                 elapsed=since(d.ticker,'SELL')
                 if elapsed is not None and elapsed < options['redeploy_cooldown_sessions']:
                     policy='redeploy_cooldown_sessions'
+                elif gate_blocks(d.ticker):
+                    policy='buy_gate'
             elif side in ('SELL_FULL','SELL_PARTIAL') and not risk_exempt(
                     d, signals.get(d.ticker),gate=values.get('gate'),
                     blocked_trade_tickers=values.get('blocked_trade_tickers')):
@@ -97,8 +117,11 @@ def install_rotation_policy(engine, spec, book, clock):
                 d=copy.copy(d)
                 d.action=DecisionType.WATCH if side=='BUY' else DecisionType.HOLD
                 d.reason_primary=f'BACKTEST_WAIT: {policy}'
-                d.reason_secondary=f'{elapsed} sesiones desde último fill opuesto'
-                record(d.ticker,policy,elapsed)
+                if policy=='buy_gate':
+                    d.reason_secondary='sin evento de compra (ruptura, pullback o RS) en las ruedas previas'
+                else:
+                    d.reason_secondary=f'{elapsed} sesiones desde último fill opuesto'
+                    record(d.ticker,policy,elapsed)
             decisions.append(d)
         values['decisions']=decisions
         if values.get('external_buys') is not None:
@@ -112,6 +135,8 @@ def install_rotation_policy(engine, spec, book, clock):
                 cooldown=elapsed is not None and elapsed<options['redeploy_cooldown_sessions']
                 if excluded or cooldown:
                     record(candidate['ticker'],'radar_buy_tiers' if excluded else 'redeploy_cooldown_sessions',elapsed)
+                elif gate_blocks(candidate['ticker']):
+                    pass
                 else:
                     buys.append(candidate)
             values['external_buys']=buys

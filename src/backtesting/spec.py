@@ -15,7 +15,8 @@ ART = ZoneInfo('America/Argentina/Buenos_Aires')
 METRICS = ('rentabilidad', 'riesgo', 'operaciones', 'efectividad', 'activos', 'horizontes')
 MAX_SESSIONS = 120
 ROTATION_DEFAULTS = dict(radar_buy_tiers='ALL', redeploy_cooldown_sessions=0,
-                         min_hold_sessions=0, delta_band_mult=1)
+                         min_hold_sessions=0, delta_band_mult=1, buy_gate='SCORE')
+ROTATION_TEXT_OPTIONS = ('radar_buy_tiers', 'buy_gate')
 
 
 def rotation_overrides(spec: dict) -> dict:
@@ -26,7 +27,7 @@ def rotation_overrides(spec: dict) -> dict:
     result = {**ROTATION_DEFAULTS, **raw}
     allowed = dict(radar_buy_tiers=('ALL','SIN_ESPERAR_FUNDING','SOLO_ABRIR_POSICION'),
                    redeploy_cooldown_sessions=(0,3,5), min_hold_sessions=(0,3,5,10),
-                   delta_band_mult=(1,2,3))
+                   delta_band_mult=(1,2,3), buy_gate=('SCORE','EVENTO'))
     for key, value in result.items():
         if value not in allowed[key] or isinstance(value, bool):
             raise ValueError(f'Invalid backtest override: {key}')
@@ -168,7 +169,7 @@ def parse_spec(text: str, now: datetime | None = None) -> dict:
     if anchor == 'corte':
         # Parity check: every cut restarts from the real snapshot <= that cut (engine vs engine).
         result['reanchor'] = True
-    supplied = {key:(options[key].upper() if key=='radar_buy_tiers' else int(options[key]))
+    supplied = {key:(options[key].upper() if key in ROTATION_TEXT_OPTIONS else int(options[key]))
                 for key in ROTATION_DEFAULTS if key in options}
     if supplied:
         if result.get('reanchor'):
