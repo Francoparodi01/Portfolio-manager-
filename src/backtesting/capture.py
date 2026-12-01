@@ -208,7 +208,7 @@ if __name__ == '__main__':
         counts=asyncio.run(capture_database(os.environ['DATABASE_URL'],spec,root/'input',owner=job.get('owner')))
         capture_macro(spec,root/'input')
         from src.backtesting.spec import rotation_overrides
-        if rotation_overrides(spec)['buy_gate']=='EVENTO':
+        if rotation_overrides(spec)['buy_gate'] in ('EVENTO','MOMENTUM'):
             from src.analysis.buy_triggers import capture_usd_ohlcv
             counts['usd_symbols']=capture_usd_ohlcv(spec,root/'input')
         print(json.dumps(dict(status='CAPTURED',rows=counts)),flush=True)

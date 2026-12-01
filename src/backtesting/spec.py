@@ -27,7 +27,7 @@ def rotation_overrides(spec: dict) -> dict:
     result = {**ROTATION_DEFAULTS, **raw}
     allowed = dict(radar_buy_tiers=('ALL','SIN_ESPERAR_FUNDING','SOLO_ABRIR_POSICION'),
                    redeploy_cooldown_sessions=(0,3,5), min_hold_sessions=(0,3,5,10),
-                   delta_band_mult=(1,2,3), buy_gate=('SCORE','EVENTO'))
+                   delta_band_mult=(1,2,3), buy_gate=('SCORE','EVENTO','MOMENTUM'))
     for key, value in result.items():
         if value not in allowed[key] or isinstance(value, bool):
             raise ValueError(f'Invalid backtest override: {key}')

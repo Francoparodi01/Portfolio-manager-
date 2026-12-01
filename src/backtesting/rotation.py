@@ -34,6 +34,18 @@ def install_rotation_policy(engine, spec, book, clock, *, evidence=None, event_c
     if options == ROTATION_DEFAULTS:
         return None
     calendar = None
+    momentum = None
+    if options['buy_gate'] == 'MOMENTUM':
+        # Compras = lista de /momentum (top 10% por momentum 12-1, PIT con ruedas USD previas al corte);
+        # las compras del planner fuera de la lista esperan y la lista entra como compras externas.
+        # Las ventas siguen siendo las del bot. Aplica también al primer corte desde efectivo.
+        momentum = event_calendar
+        if momentum is None:
+            from src.analysis.buy_triggers import USD_OHLCV_FILE
+            from src.analysis.momentum_shadow import MomentumCalendar
+            if evidence is None:
+                raise ValueError('buy_gate=MOMENTUM necesita la captura USD del backtest')
+            momentum = MomentumCalendar.from_file(evidence/USD_OHLCV_FILE)
     if options['buy_gate'] == 'EVENTO':
         # BUY solo si el papel tuvo un evento de precio (ruptura, pullback, RS) en las ruedas
         # completas previas al corte; definición única con /ashadow (src/analysis/buy_triggers).
@@ -61,6 +73,8 @@ def install_rotation_policy(engine, spec, book, clock, *, evidence=None, event_c
     exempt_first_cut = spec.get('startup') != STARTUP_PORTFOLIO
 
     def startup():
+        if momentum is not None:
+            return False
         return exempt_first_cut and clock() == datetime.fromisoformat(first_cut)
 
     def since(ticker, side):
@@ -74,8 +88,35 @@ def install_rotation_policy(engine, spec, book, clock, *, evidence=None, event_c
         audit.append(dict(cutoff=clock().isoformat(),ticker=ticker,policy=policy,
                           elapsed_sessions=elapsed,**extra))
 
+    def momentum_list():
+        return set(momentum.tickers_before(clock().astimezone(art).date())) if momentum is not None else set()
+
+    def momentum_candidates(values, decided):
+        """Lista de momentum como compras externas a igual peso; solo papeles operables del replay."""
+        names = [t for t in momentum.tickers_before(clock().astimezone(art).date()) if t in book.qty]
+        held = set(values.get('current_positions') or {})
+        n = max(len(momentum.list_before(clock().astimezone(art).date())), 1)
+        target = float(values.get('portfolio_value_ars') or 0.0) / n
+        out = []
+        for t in names:
+            if t in held or t in decided:
+                continue
+            try:
+                price = float(book.mark(t, clock())[0])
+            except Exception:  # noqa: BLE001 - sin precio no se compra
+                record(t, 'momentum_sin_precio')
+                continue
+            out.append(dict(ticker=t, amount_ars=target, score=0.5, reference_price=price,
+                            reason='Momentum 12-1: top 10% (lista /momentum)', signal_action='BUY'))
+            record(t, 'momentum_candidate')
+        return out
+
     def gate_blocks(ticker):
-        """True si buy_gate=EVENTO y el papel no tuvo evento; registra pase o bloqueo."""
+        """True si buy_gate=EVENTO/MOMENTUM y el papel no califica; registra pase o bloqueo."""
+        if momentum is not None:
+            ok = ticker in momentum_list()
+            record(ticker, 'buy_gate_pass' if ok else 'buy_gate', triggers=['momentum'] if ok else [])
+            return not ok
         if calendar is None:
             return False
         events = calendar.triggers_for(ticker, clock().astimezone(art).date())
@@ -124,7 +165,10 @@ def install_rotation_policy(engine, spec, book, clock, *, evidence=None, event_c
                     record(d.ticker,policy,elapsed)
             decisions.append(d)
         values['decisions']=decisions
-        if values.get('external_buys') is not None:
+        if momentum is not None:
+            decided={d.ticker for d in decisions}
+            values['external_buys']=momentum_candidates(values, decided)
+        elif values.get('external_buys') is not None:
             buys=[]
             for candidate in values['external_buys']:
                 reason=candidate.get('reason','')

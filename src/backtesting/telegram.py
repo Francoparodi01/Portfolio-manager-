@@ -30,7 +30,7 @@ Filtros opcionales, solo para el backtest:
 • radar_buy_tiers=ALL|SIN_ESPERAR_FUNDING|SOLO_ABRIR_POSICION
 • redeploy_cooldown_sessions=0|3|5 (ruedas antes de recomprar)
 • min_hold_sessions=0|3|5|10 (tenencia mínima para ventas discrecionales)
-• buy_gate=SCORE|EVENTO (EVENTO: compra solo con ruptura, pullback o RS en las 3 ruedas previas; ver /ashadow)
+• buy_gate=SCORE|EVENTO|MOMENTUM (EVENTO: compra solo con ruptura, pullback o RS en las 3 ruedas previas; MOMENTUM: compra solo la lista de /momentum, ventas del bot)
 Elegí un solo valor por parámetro. Sin estos filtros se conserva el control.
 El primer corte desde efectivo y las excepciones de riesgo se conservan.
 

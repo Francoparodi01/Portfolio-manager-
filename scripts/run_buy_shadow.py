@@ -23,6 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.analysis.buy_triggers import (
+    DIAG_HISTORY_PERIOD,
     HISTORY_PERIOD,
     BuyTriggerShadowStore,
     align_panel,
@@ -88,9 +89,9 @@ async def run(mode: str, *, owner_chat_id: int | None, save: bool = True) -> str
             }
             db_events = {k: [(d, s) for d, s in v if s] for k, v in db_events.items()}
             symbols |= {s for v in db_events.values() for _, s in v}
-            ohlcv = fetch_ohlcv_yfinance(symbols | {RS_BENCHMARK}, HISTORY_PERIOD)
+            ohlcv = fetch_ohlcv_yfinance(symbols | {RS_BENCHMARK}, DIAG_HISTORY_PERIOD)
             panel = align_panel(ohlcv)
-            return render_study(run_study(panel, db_events=db_events))
+            return render_study(run_study(panel, db_events=db_events, diagnostics=True))
 
         ohlcv = fetch_ohlcv_yfinance(symbols | {RS_BENCHMARK}, HISTORY_PERIOD)
         panel = align_panel(ohlcv)
