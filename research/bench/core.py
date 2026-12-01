@@ -10,7 +10,9 @@ Todo lo demás está fijo y es igual para todas:
 - Carteras: STRAT (la hipótesis), EW (igual peso del universo del día), MIX (50% SPY exacto + 50% STRAT), SPY.
 - Ventana 03/01/2017 → 30/11/2026; subperíodos 2017–21 y 2022–26.
 - Control de lookahead obligatorio: el puntaje de cada fecha tiene que ser el mismo calculado con datos
-  hasta esa fecha (truncando el panel). Si falla, la hipótesis no corre.
+  hasta esa fecha (truncando el panel). Muestra rápida antes de correr y TODAS las fechas de señal después;
+  si falla, no hay veredicto.
+- Rotación por año = Σ (operado / patrimonio del día anterior) / años.
 - Compuerta de cobertura (mediana ≥ 85%, mínima ≥ 75%), bootstrap por bloques de 63 ruedas.
 - Criterios según el tipo de hipótesis (pre-registrado en su archivo):
   * retorno: C1 = CAGR STRAT − EW ≥ 2 pp en el período completo y > 0 en cada subperíodo.
@@ -97,13 +99,21 @@ def select(scores: dict, h: Hypothesis) -> list:
     return [kv[0] for kv in s[:k]]
 
 
-def lookahead_check(close: pd.DataFrame, h: Hypothesis, samples: int = 12, seed: int = 7) -> list[str]:
-    """Compara el puntaje del panel completo con el del panel truncado en cada fecha de muestra."""
+def lookahead_check(close: pd.DataFrame, h: Hypothesis, samples: int = 12, seed: int = 7,
+                    dates=None) -> list[str]:
+    """Compara el puntaje del panel completo con el del panel truncado en cada fecha.
+
+    Sin `dates`: muestra rápida (corte temprano antes de correr). Con `dates`: TODAS las fechas de señal
+    que usó la corrida (control obligatorio después de correr; si falla, no hay veredicto).
+    """
     full = h.score(close)
     idx = close.index
-    i0 = int(idx.searchsorted(pd.Timestamp(START)))
-    rng = np.random.default_rng(seed)
-    picks = sorted(set(rng.integers(i0, len(idx) - 1, size=samples).tolist()) | {len(idx) - 2})
+    if dates is not None:
+        picks = sorted({int(idx.searchsorted(pd.Timestamp(d))) for d in dates})
+    else:
+        i0 = int(idx.searchsorted(pd.Timestamp(START)))
+        rng = np.random.default_rng(seed)
+        picks = sorted(set(rng.integers(i0, len(idx) - 1, size=samples).tolist()) | {len(idx) - 2})
     bad = []
     for i in picks:
         part = h.score(close.iloc[: i + 1]).iloc[-1]
@@ -126,6 +136,7 @@ def run(close: pd.DataFrame, members_fn, h: Hypothesis, *, cost_side: float, rep
     books = {"STRAT": E.Book(CAPITAL, cost_side), "MIX": E.Book(CAPITAL, cost_side), "EW": E.Book(CAPITAL, cost_side)}
     runner = E.Runner(books, hold=h.hold)
     dates, navs, spy_px, coverage, unmatched, rebal = [], {k: [] for k in books}, [], [], {}, []
+    scored_cov, turn = [], {k: 0.0 for k in books}
     for i in range(i0, i1 + 1):
         row, frow = arr[i], ff[i]
         px = {cols[j]: frow[j] for j in np.flatnonzero(~np.isnan(frow))}
@@ -139,9 +150,12 @@ def run(close: pd.DataFrame, members_fn, h: Hypothesis, *, cost_side: float, rep
                 coverage.append(len(cands) / len(members))
                 for k in members - set(cands):
                     unmatched[k] = unmatched.get(k, 0) + 1
+            scores = {k: float(score_arr[i, col[k]]) for k in cands}
+            if members:
+                scored_cov.append(sum(1 for v in scores.values() if not math.isnan(v)) / len(members))
             if len(cands) < h.min_universe:
                 return {}
-            names = select({k: float(score_arr[i, col[k]]) for k in cands}, h)
+            names = select(scores, h)
             if not names:
                 return {}
             rebal.append((str(d), books["STRAT"].equity(px), names))
@@ -150,7 +164,10 @@ def run(close: pd.DataFrame, members_fn, h: Hypothesis, *, cost_side: float, rep
                     "MIX": [("SPY", 0.5, 0.0)] + [(s, 0.5 / n) for s in names],
                     "EW": [(s, None) for s in sorted(cands)]}
 
+        before = {k: (b.traded, navs[k][-1] if navs[k] else CAPITAL) for k, b in books.items()}
         out = runner.step(px, signal_fn, fresh=today if strict else None)
+        for k, b in books.items():
+            turn[k] += (b.traded - before[k][0]) / before[k][1]      # operado / patrimonio del día anterior
         dates.append(d)
         for k, v in out.items():
             navs[k].append(v)
@@ -162,13 +179,16 @@ def run(close: pd.DataFrame, members_fn, h: Hypothesis, *, cost_side: float, rep
            "universe": label, "cost_side": cost_side, "strict_prices": strict, "start": START, "end": END,
            "sessions": len(dates), "rebalances": len(rebal),
            "avg_names": float(np.mean([len(r[2]) for r in rebal])) if rebal else 0.0,
-           "turnover_per_year": {k: b.traded / CAPITAL / max(len(dates) / 252, 1e-9) for k, b in books.items()},
+           "turnover_per_year": {k: v / max(len(dates) / 252, 1e-9) for k, v in turn.items()},
            "deferred": {k: b.deferred for k, b in books.items()},
            "summary": summary, "criteria": criteria(summary, h.kind)}
     if coverage:
         cv = sorted(coverage)
         res["coverage"] = {"min": cv[0], "median": cv[len(cv) // 2], "signals": len(cv)}
         res["unmatched_top"] = sorted(unmatched.items(), key=lambda kv: -kv[1])[:40]
+    if scored_cov:
+        sc = sorted(scored_cov)
+        res["coverage_scored"] = {"min": sc[0], "median": sc[len(sc) // 2]}   # informativo: con historia para el puntaje
     if reps > 0:
         res["bootstrap"] = S.bootstrap(series, reps=reps)
     res["_rebalances"] = rebal
@@ -190,7 +210,7 @@ def criteria(summary: dict, kind: str) -> dict:
                    "sharpe_excess_p1": sh(p1, "MOM") - sh(p1, "EW"), "sharpe_excess_p2": sh(p2, "MOM") - sh(p2, "EW")}
 
 
-def decide(primary: dict, c3: dict | None) -> str:
+def decide(primary: dict, c3: dict | None, kind: str = "retorno") -> str:
     cv = primary.get("coverage") or {}
     if not cv or cv["median"] < DATA.COVERAGE_MEDIAN or cv["min"] < DATA.COVERAGE_MIN:
         return f"⛔ Sin veredicto: cobertura insuficiente {cv}"
@@ -206,7 +226,7 @@ def decide(primary: dict, c3: dict | None) -> str:
         out = f"✅ {variant} pasa C1, {risk} y C3 → papel prospectivo, no capital."
     else:
         return f"❌ {variant} no sostiene C1 y {risk} con 1% por lado → se rechaza."
-    weak = (primary.get("bootstrap") or {}).get("cagr_mom_ew", {})
+    weak = (primary.get("bootstrap") or {}).get("cagr_mom_ew" if kind == "retorno" else "sharpe_mom_ew", {})
     if weak and weak.get("lo", 0) <= 0:
         out += " Evidencia estadística débil (IC del exceso incluye 0)."
     return out

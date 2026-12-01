@@ -78,13 +78,14 @@ def _paths_stats(r: np.ndarray):
 
 
 def bootstrap(series: dict, reps: int = 10_000, block: int = BLOCK, seed: int = 7, chunk: int = 500) -> dict:
-    """IC 95% del exceso de CAGR (MOM−EW), y de las diferencias de Sharpe y Calmar contra SPY (MOM y MIX)."""
+    """IC 95% del exceso de CAGR y de Sharpe (MOM−EW), y de las diferencias de Sharpe y Calmar contra SPY (MOM y MIX)."""
     navs = {k: np.asarray(v, dtype=float) for k, v in series.items()}
     rets = {k: v[1:] / v[:-1] - 1 for k, v in navs.items()}
     n = len(next(iter(rets.values())))
     rng = np.random.default_rng(seed)
     nb = int(np.ceil(n / block))
-    acc = {k: [] for k in ("cagr_mom_ew", "sharpe_mom_spy", "calmar_mom_spy", "sharpe_mix_spy", "calmar_mix_spy")}
+    acc = {k: [] for k in ("cagr_mom_ew", "sharpe_mom_ew", "sharpe_mom_spy", "calmar_mom_spy", "sharpe_mix_spy",
+                           "calmar_mix_spy")}
     done = 0
     while done < reps:
         m = min(chunk, reps - done)
@@ -92,6 +93,7 @@ def bootstrap(series: dict, reps: int = 10_000, block: int = BLOCK, seed: int = 
         idx = ((starts[:, :, None] + np.arange(block)[None, None, :]) % n).reshape(m, -1)[:, :n]
         st = {k: _paths_stats(v[idx]) for k, v in rets.items()}
         acc["cagr_mom_ew"].append(st["MOM"][0] - st["EW"][0])
+        acc["sharpe_mom_ew"].append(st["MOM"][1] - st["EW"][1])
         acc["sharpe_mom_spy"].append(st["MOM"][1] - st["SPY"][1])
         acc["calmar_mom_spy"].append(st["MOM"][2] - st["SPY"][2])
         acc["sharpe_mix_spy"].append(st["MIX"][1] - st["SPY"][1])

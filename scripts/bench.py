@@ -30,8 +30,9 @@ def fmt(res: dict) -> str:
            f"· {res['rebalances']} rebalanceos · {res['avg_names']:.0f} papeles · rotación/año "
            f"{res['turnover_per_year']['STRAT']:.1f}× · postergadas {res['deferred']['STRAT']}"]
     if res.get("coverage"):
-        cv = res["coverage"]
-        out.append(f"   cobertura: mínima {cv['min']:.1%}, mediana {cv['median']:.1%}")
+        cv, sc = res["coverage"], res.get("coverage_scored") or {}
+        out.append(f"   cobertura con precio: mínima {cv['min']:.1%}, mediana {cv['median']:.1%}"
+                   + (f" · con historia para el puntaje: mínima {sc['min']:.1%}, mediana {sc['median']:.1%}" if sc else ""))
     for per in ("full", "p1", "p2"):
         p = res["summary"][per]
         out.append(f"   {per:4} {p['from']}→{p['to']}  " + "  ".join(
@@ -46,7 +47,7 @@ def fmt(res: dict) -> str:
         c1 = f"CAGR vs EW {c['excess_vs_ew']:+.1%}; p1 {c['excess_p1']:+.1%}, p2 {c['excess_p2']:+.1%}"
     out.append(f"   C1 {'✅' if c['C1'] else '❌'} ({c1}) · C2 {'✅' if c['C2'] else '❌'} · C2b {'✅' if c['C2b'] else '❌'}")
     if res.get("bootstrap"):
-        names = {"cagr_mom_ew": "CAGR STRAT−EW", "sharpe_mom_spy": "Sharpe STRAT−SPY", "calmar_mom_spy": "Calmar STRAT−SPY",
+        names = {"cagr_mom_ew": "CAGR STRAT−EW", "sharpe_mom_ew": "Sharpe STRAT−EW", "sharpe_mom_spy": "Sharpe STRAT−SPY", "calmar_mom_spy": "Calmar STRAT−SPY",
                  "sharpe_mix_spy": "Sharpe MIX−SPY", "calmar_mix_spy": "Calmar MIX−SPY"}
         out.append("   IC95 " + " · ".join(f"{names[k]} [{v['lo']:+.3f}; {v['hi']:+.3f}]"
                                           for k, v in res["bootstrap"].items()))
@@ -99,9 +100,15 @@ def main() -> int:
         results[(label, cost)] = res
         print(fmt(res), flush=True)
 
+    signal_dates = sorted({r[0] for res in results.values() for r in res["_rebalances"]})
+    bad = B.lookahead_check(close, h, dates=signal_dates)
+    print(f"\nControl de lookahead sobre las {len(signal_dates)} fechas de señal: {'OK' if not bad else 'FALLA ' + str(bad[:5])}")
     verdict = None
-    if not args.diagnostico and args.costo is None:
-        verdict = B.decide(results[("SP500_PIT", B.COSTS[0])], results.get(("SP500_PIT", B.COSTS[1])))
+    if bad:
+        verdict = f"⛔ Sin veredicto: el puntaje usa datos futuros en {len(bad)} fechas de señal."
+        print(verdict)
+    elif not args.diagnostico and args.costo is None:
+        verdict = B.decide(results[("SP500_PIT", B.COSTS[0])], results.get(("SP500_PIT", B.COSTS[1])), h.kind)
         cur = results.get(("SP500_CURRENT", B.COSTS[0]))
         if cur:
             d = cur["summary"]["full"]["MOM"]["cagr"] - results[("SP500_PIT", B.COSTS[0])]["summary"]["full"]["MOM"]["cagr"]

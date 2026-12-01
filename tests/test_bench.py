@@ -72,3 +72,34 @@ def test_decide_branches():
     assert "papel prospectivo" in B.decide(res(True, True, False), res(True, True, False))
     assert "no sostiene" in B.decide(res(True, True, False), res(True, False, True))
     assert "cobertura" in B.decide(res(True, True, True, cov=0.5), None)
+
+
+def test_lookahead_full_dates_catch_point_leak():
+    """Una filtración en una sola fecha se le puede escapar a la muestra, pero no al control de todas las señales."""
+    close = panel(n_syms=12)
+    good = B.load_hypothesis("momentum_12_1")
+    leak_day = close.index[2000]
+
+    def leaky(c):
+        s = good.score(c)
+        if len(c) > 2001:                     # solo con el panel completo: usa el cierre del día siguiente
+            s.loc[leak_day] = c.iloc[2001]
+        return s
+
+    h = replace(good, score=leaky)
+    assert B.lookahead_check(close, h, dates=[close.index[1990], leak_day]) == [str(leak_day.date())]
+
+
+def test_turnover_on_equity_coverage_scored_and_sharpe_ci():
+    close = panel()
+    members = {c for c in close.columns if c != "SPY"} | {"NOPX"}
+    h = B.load_hypothesis("momentum_12_1")
+    res = B.run(close, lambda d: members, h, cost_side=0.0075, reps=50)
+    t = res["turnover_per_year"]
+    assert t["STRAT"] > t["EW"] > 0
+    assert res["coverage_scored"]["median"] <= res["coverage"]["median"] < 1.0
+    assert "sharpe_mom_ew" in res["bootstrap"]
+    assert "Evidencia" not in B.decide({"coverage": {"min": 0.9, "median": 0.95},
+                                        "criteria": {"C1": True, "C2": True, "C2b": False},
+                                        "bootstrap": {"sharpe_mom_ew": {"lo": 0.05}, "cagr_mom_ew": {"lo": -0.1}}},
+                                       {"criteria": {"C1": True, "C2": True}}, "riesgo")
