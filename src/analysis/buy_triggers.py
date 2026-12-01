@@ -361,11 +361,145 @@ class StudyResult:
     common_start: date | None
     common_cells: dict[tuple[str, int], StudyCell]
     db_history: dict[str, date | None]
+    diagnostics: "Diagnostics | None" = None
+
+
+# --------------------------------------------------------------------------- diagnósticos exploratorios
+# No son reglas pre-registradas: responden "¿estamos midiendo mal el técnico?" (01/12/2026).
+# 1) entrada el mismo cierre del evento (lag 0) vs cierre siguiente (lag 1);
+# 2) objetivo +2R / stop −1R (R = 2 ATR14 al evento, cierre a cierre, máx. 40 ruedas) en vez de
+#    horizonte fijo; 3) momentum clásico 12-1 (top 10%, rebalanceo cada 21 ruedas, 5 años).
+
+STUDY_SESSIONS = 503                    # ventana del estudio principal (~2 años), igual que antes
+DIAG_HISTORY_PERIOD = "5y"
+DIAG_LAG_HORIZONS = (10, 20)
+BARRIER_R_ATR, BARRIER_TARGET_R, BARRIER_MAX_SESSIONS = 2.0, 2.0, 40
+MOMENTUM_LOOKBACK, MOMENTUM_SKIP, MOMENTUM_HOLD = 252, 21, 21
+MOMENTUM_TOP, MOMENTUM_MIN_NAMES = 0.10, 5
+MOMENTUM_BOOT_BLOCK = 3
+NON_EQUITY = frozenset({"TQQQ", "SQQQ", "SPXL", "SPXS", "UPRO", "SPXU", "SOXL", "SOXS", "QLD", "QID", "SSO",
+                        "SDS", "SH", "PSQ", "TECL", "TECS", "VXX", "UVXY", "SVXY", "VIXY", "TNA", "TZA",
+                        "FAS", "FAZ", "NUGT", "DUST", "LABU", "LABD", "TMF", "TBT"})
+
+
+@dataclass(frozen=True)
+class MomentumResult:
+    periods: int
+    start: date | None
+    end: date | None
+    cum_net: float | None
+    cum_net_high_cost: float | None
+    cum_spy: float | None
+    cum_ew: float | None
+    beat_spy: int
+    mean_excess: float | None
+    excess_ci: tuple[float, float] | None
+    avg_names: float
+    avg_turnover: float
+
+
+@dataclass(frozen=True)
+class Diagnostics:
+    lag0: dict[tuple[str, int], StudyCell]
+    lag1: dict[tuple[str, int], StudyCell]
+    barrier: dict[str, StudyCell]
+    barrier_target_first: dict[str, float | None]
+    momentum: MomentumResult | None
+
+
+def barrier_outcomes(ind: "Indicators", *, lag: int = ENTRY_LAG_SESSIONS, r_atr: float = BARRIER_R_ATR,
+                     target_r: float = BARRIER_TARGET_R, max_sessions: int = BARRIER_MAX_SESSIONS,
+                     cost: float = COST_ROUND_TRIP) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(resultado en R neto de costos, 1.0 si tocó +target antes que −1R) por fecha de evento y papel."""
+    c = ind.close.to_numpy(dtype=float)
+    rows, cols = c.shape
+    entry = np.full_like(c, np.nan)
+    if lag < rows:
+        entry[: rows - lag] = c[lag:]
+    r = ind.atr14.to_numpy(dtype=float) * r_atr
+    up, dn = entry + target_r * r, entry - r
+    out = np.full_like(c, np.nan)
+    first = np.full_like(c, np.nan)
+    decided = np.zeros_like(c, dtype=bool)
+    for k in range(1, max_sessions + 1):
+        p = np.full_like(c, np.nan)
+        shift = lag + k
+        if shift < rows:
+            p[: rows - shift] = c[shift:]
+        valid = ~np.isnan(p) & ~np.isnan(entry) & ~np.isnan(r) & (r > 0) & ~decided
+        hit_up = valid & (p >= up)
+        hit_dn = valid & (p <= dn) & ~hit_up
+        out[hit_up], first[hit_up] = target_r, 1.0
+        out[hit_dn], first[hit_dn] = -1.0, 0.0
+        decided |= hit_up | hit_dn
+        if k == max_sessions:
+            timed = valid & ~hit_up & ~hit_dn
+            out[timed] = (p[timed] - entry[timed]) / r[timed]
+            first[timed] = 0.0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = out - cost * entry / r
+    idx, columns = ind.close.index, ind.close.columns
+    return pd.DataFrame(out, index=idx, columns=columns), pd.DataFrame(first, index=idx, columns=columns)
+
+
+def momentum_backtest(close: pd.DataFrame, *, benchmark: str = RS_BENCHMARK, lookback: int = MOMENTUM_LOOKBACK,
+                      skip: int = MOMENTUM_SKIP, hold: int = MOMENTUM_HOLD, top: float = MOMENTUM_TOP,
+                      min_names: int = MOMENTUM_MIN_NAMES, cost_side: float = COST_ROUND_TRIP / 2,
+                      high_cost_side: float = COST_ROUND_TRIP, samples: int = BOOTSTRAP_SAMPLES,
+                      seed: int = BOOTSTRAP_SEED) -> MomentumResult | None:
+    """Momentum 12-1: compra el top 10% por retorno de t−252 a t−21; entra al cierre t+1, mantiene 21 ruedas."""
+    syms = [c for c in close.columns if c != benchmark and c not in NON_EQUITY]
+    px = close[syms].to_numpy(dtype=float)
+    spy = close[benchmark].to_numpy(dtype=float)
+    n = len(close)
+    rows, prev = [], set()
+    t = lookback
+    while t + 1 + hold < n:
+        a, b = px[t - lookback], px[t - skip]
+        e, x = px[t + 1], px[t + 1 + hold]
+        ok = ~np.isnan(a) & ~np.isnan(b) & ~np.isnan(e) & ~np.isnan(x) & (a > 0) & (e > 0)
+        if ok.sum() >= max(min_names * 2, 20):
+            score = np.where(ok, b / a - 1, -np.inf)
+            k = max(min_names, int(math.ceil(top * ok.sum())))
+            pick = np.argsort(-score)[:k]
+            chosen = {syms[j] for j in pick}
+            gross = float(np.mean(x[pick] / e[pick] - 1))
+            ew = float(np.mean((x[ok] / e[ok]) - 1))
+            turnover = 1.0 if not prev else 1 - len(chosen & prev) / len(chosen)
+            sides = 1.0 if not prev else 2.0
+            rows.append(dict(t=t, gross=gross, net=gross - turnover * sides * cost_side,
+                             net_hi=gross - turnover * sides * high_cost_side, ew=ew,
+                             spy=float(spy[t + 1 + hold] / spy[t + 1] - 1), names=len(chosen), turnover=turnover))
+            prev = chosen
+        t += hold
+    if not rows:
+        return None
+    df = pd.DataFrame(rows)
+    excess = (df["net"] - df["spy"]).to_numpy()
+    m = len(excess)
+    block = max(1, min(MOMENTUM_BOOT_BLOCK, m))
+    k = int(math.ceil(m / block))
+    ext = np.concatenate([excess, excess[:block]])
+    rng = np.random.default_rng(seed)
+    starts = rng.integers(0, m, size=(samples, k))
+    boot = np.array([ext[s:s + block] for s in range(m)])[starts].reshape(samples, -1)[:, :m].mean(axis=1)
+    cum = lambda col: float(np.prod(1 + df[col].to_numpy()) - 1)  # noqa: E731
+    return MomentumResult(
+        periods=m, start=close.index[int(df.t.iloc[0]) + 1].date(), end=close.index[int(df.t.iloc[-1]) + 1 + hold].date(),
+        cum_net=cum("net"), cum_net_high_cost=cum("net_hi"), cum_spy=cum("spy"), cum_ew=cum("ew"),
+        beat_spy=int((excess > 0).sum()), mean_excess=float(excess.mean()),
+        excess_ci=(float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))),
+        avg_names=float(df.names.mean()), avg_turnover=float(df.turnover.iloc[1:].mean()) if m > 1 else 1.0,
+    )
 
 
 def run_study(panel: Mapping[str, pd.DataFrame], *, db_events: Mapping[str, Iterable[tuple[date, str]]] | None = None,
               benchmark: str = RS_BENCHMARK, horizons: Sequence[int] = HORIZONS, cost: float = COST_ROUND_TRIP,
-              samples: int = BOOTSTRAP_SAMPLES) -> StudyResult:
+              samples: int = BOOTSTRAP_SAMPLES, diagnostics: bool = False,
+              study_sessions: int | None = STUDY_SESSIONS) -> StudyResult:
+    full_close = panel["Close"]
+    if study_sessions and len(full_close) > study_sessions:
+        panel = {k: v.iloc[-study_sessions:] for k, v in panel.items()}
     ind = compute_indicators(panel, benchmark=benchmark)
     masks = {k: apply_cooldown(v) for k, v in price_trigger_masks(ind).items()}
     db_events = db_events or {}
@@ -388,13 +522,35 @@ def run_study(panel: Mapping[str, pd.DataFrame], *, db_events: Mapping[str, Iter
                 base_c = base & after.values[:, None]
                 mk_c = (base_c if name == BASE else mk & after.values[:, None])
                 common[(name, h)] = study_cell(name, mk_c, net, base_c, horizon=h, samples=samples)
+    diag = None
+    if diagnostics:
+        lag0: dict[tuple[str, int], StudyCell] = {}
+        lag1: dict[tuple[str, int], StudyCell] = {}
+        for h in DIAG_LAG_HORIZONS:
+            net0 = forward_excess(panel["Close"], benchmark=benchmark, horizon=h, lag=0) - cost
+            net1 = forward_excess(panel["Close"], benchmark=benchmark, horizon=h, lag=1) - cost
+            for name in (*PRICE_TRIGGERS, BASE):
+                mk = base if name == BASE else masks[name]
+                lag0[(name, h)] = study_cell(name, mk, net0, base, horizon=h, samples=samples)
+                lag1[(name, h)] = cells.get((name, h)) or study_cell(name, mk, net1, base, horizon=h, samples=samples)
+        outcome, first = barrier_outcomes(ind, cost=cost)
+        barrier: dict[str, StudyCell] = {}
+        target_first: dict[str, float | None] = {}
+        for name in (*ALL_TRIGGERS, BASE):
+            mk = base if name == BASE else masks[name]
+            barrier[name] = study_cell(name, mk, outcome, base, horizon=20, samples=samples)
+            sel = first.where(mk.reindex_like(first).fillna(False).astype(bool) & base.reindex_like(first).fillna(False))
+            vals = sel.stack()
+            target_first[name] = float(vals.mean()) if vals.size else None
+        diag = Diagnostics(lag0=lag0, lag1=lag1, barrier=barrier, barrier_target_first=target_first,
+                           momentum=momentum_backtest(full_close, benchmark=benchmark, samples=samples))
     valid = base.any(axis=1)
     idx = ind.close.index[valid.values]
     return StudyResult(
         start=idx[0].date() if len(idx) else None,
         end=idx[-1].date() if len(idx) else None,
         universe_count=int(ind.close.notna().any().sum()),
-        cells=cells, common_start=common_start, common_cells=common, db_history=first_db,
+        cells=cells, common_start=common_start, common_cells=common, db_history=first_db, diagnostics=diag,
     )
 
 
@@ -728,6 +884,47 @@ def _cell_line(cell: StudyCell | None) -> str:
     return f"neto {_pct(cell.mean_net)} · gana {cell.win_rate * 100:.0f}%{edge}{flag}"
 
 
+def _short(trig: str) -> str:
+    return TRIGGER_LABELS[trig].split(" (")[0].replace("Pullback a SMA50 en tendencia", "Pullback SMA50")
+
+
+def _edge(cell: StudyCell | None, unit: str = "pp", scale: float = 100.0) -> str:
+    if cell is None or cell.n_events == 0 or cell.edge is None:
+        return "s/d"
+    ci = f" [{_dec(cell.edge_ci[0] * scale)}; {_dec(cell.edge_ci[1] * scale)}]" if cell.edge_ci else ""
+    flag = " ✅" if cell.edge_ci and cell.edge_ci[0] > 0 and cell.n_events >= MIN_EVENTS else (
+        " ❌" if cell.edge_ci and cell.edge_ci[1] < 0 and cell.n_events >= MIN_EVENTS else "")
+    return f"{_dec(cell.edge * scale)} {unit}{ci}{flag}"
+
+
+def render_diagnostics(d: Diagnostics) -> list[str]:
+    lines = ["", "🔬 <b>Diagnósticos exploratorios</b> (no son reglas; ¿medimos mal el técnico?)"]
+    lines.append("<b>1) Entrada el mismo cierre del evento vs el siguiente</b> (vs base)")
+    for trig in PRICE_TRIGGERS:
+        parts = [f"{h}r: mismo {_edge(d.lag0.get((trig, h)))} · sig. {_edge(d.lag1.get((trig, h)))}" for h in DIAG_LAG_HORIZONS]
+        lines.append(f"• {escape(_short(trig))}: " + " | ".join(parts))
+    lines.append(f"<b>2) Objetivo +{BARRIER_TARGET_R:.0f}R / stop −1R</b> (R = {BARRIER_R_ATR:.0f} ATR, máx. {BARRIER_MAX_SESSIONS} ruedas, neto)")
+    for trig in (*ALL_TRIGGERS, BASE):
+        c = d.barrier.get(trig)
+        tf = d.barrier_target_first.get(trig)
+        if c is None or c.n_events == 0:
+            lines.append(f"• {escape(_short(trig))}: sin eventos")
+            continue
+        exp = _dec(c.mean_net, 2) + " R"
+        vs = "" if trig == BASE else f" · vs base {_edge(c, 'R', 1.0)}"
+        lines.append(f"• {escape(_short(trig))}: +2R primero {tf * 100:.0f}% · expectativa {exp}{vs} · n={c.n_events}")
+    mo = d.momentum
+    lines.append("<b>3) Momentum 12-1</b> (top 10%, rebalanceo cada 21 ruedas)")
+    if mo is None:
+        lines.append("• Sin historia suficiente.")
+    else:
+        ci = f" [{_dec(mo.excess_ci[0] * 100)}; {_dec(mo.excess_ci[1] * 100)}]" if mo.excess_ci else ""
+        lines.append(f"• {mo.start.strftime('%m/%Y')} → {mo.end.strftime('%m/%Y')} · {mo.periods} períodos · ~{mo.avg_names:.0f} papeles · rotación {mo.avg_turnover * 100:.0f}%")
+        lines.append(f"• Acumulado neto {_pct(mo.cum_net)} (con 1,5% i/v: {_pct(mo.cum_net_high_cost)}) · SPY {_pct(mo.cum_spy)} · igual peso {_pct(mo.cum_ew)}")
+        lines.append(f"• Le gana a SPY en {mo.beat_spy}/{mo.periods} · exceso medio por período {_pct(mo.mean_excess)}{ci}")
+    return lines
+
+
 def render_study(result: StudyResult, *, horizons: Sequence[int] = HORIZONS) -> str:
     s = result.start.strftime("%d/%m/%Y") if result.start else "s/d"
     e = result.end.strftime("%d/%m/%Y") if result.end else "s/d"
@@ -758,7 +955,12 @@ def render_study(result: StudyResult, *, horizons: Sequence[int] = HORIZONS) -> 
     lines.append("Universo = radar actual: tiene sesgo de supervivencia; comparar disparadores entre sí, no los niveles.")
     lines.append("Son muchas celdas: por azar ~1 de cada 20 marca ✅ o ❌. Vale lo que se repite en 10r y 20r.")
     lines.append(f"{DISCLAIMER} Protocolo {PROTOCOL_VERSION}.")
-    return fit_lines(lines)
+    text = fit_lines(lines)
+    if result.diagnostics is not None:      # segundo mensaje: Telegram parte por líneas
+        diag = render_diagnostics(result.diagnostics)[1:]
+        diag.append("Exploratorio: muchas comparaciones; no se elige la mejor para operar sin pre-registro nuevo.")
+        text += "\n\n" + fit_lines(diag)
+    return text
 
 
 # --------------------------------------------------------------------------- backtest (buy_gate=EVENTO)

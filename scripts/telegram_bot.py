@@ -148,6 +148,12 @@ ASHADOW_USAGE = (
     "<code>/ashadow estudio</code> (mide cada disparador en la historia disponible)"
 )
 ASHADOW_TIMEOUTS = {"hoy": 300, "estudio": 600}
+MOMENTUM_TIMEOUTS = {"papel": 300, "historia": 900, "backtest": 600}
+MOMENTUM_OPT_RE = re.compile(r"^(ruedas|capital)=([0-9]+(?:[.,][0-9]+)?[mk]?)$")
+MOMENTUM_USAGE = (
+    "Uso: <code>/momentum</code> (lista y papel) · <code>/momentum historia</code> (10 años) · "
+    "<code>/momentum backtest ruedas=200 capital=6m</code>"
+)
 
 
 def _env_flag(name: str) -> bool:
@@ -997,6 +1003,7 @@ def help_text() -> str:
         "<code>/radar_metricas</code>: evidencia prospectiva del ranking.\n"
         "<code>/semana</code>: top 10 semanal del radar vs SPY, con acumulado (lectura).\n"
         "<code>/shadow AMD</code>: tesis 5/20/40 por ticker; no ejecuta.\n"
+        "<code>/momentum</code>: momentum 12-1 shadow (qué comprar y vender, papel); <code>historia</code> 10 años; <code>backtest ruedas=200 capital=6m</code>.\n"
         "<code>/ashadow</code>: compras por evento (ruptura, pullback, RS, setup) vs el BUY del planner; <code>/ashadow estudio</code> las mide (shadow).\n"
         "\n<b>Resultados</b>\n"
         "<code>/resumen</code>: resumen semanal de la cartera.\n"
@@ -3497,6 +3504,37 @@ async def action_buy_shadow(context: ContextTypes.DEFAULT_TYPE, chat_id: int, mo
     await send_text(context, chat_id, report)
 
 
+async def momentum_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/momentum [historia]: momentum 12-1 en papel; no cambia planes ni órdenes."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    args = [a.strip().lower() for a in (getattr(context, "args", None) or []) if a.strip()]
+    mode = args[0] if args else "papel"
+    extra: list[str] = []
+    for opt in args[1:]:
+        match = MOMENTUM_OPT_RE.match(opt)
+        if mode != "backtest" or not match:
+            mode = ""
+            break
+        extra += [f"--{match.group(1)}", match.group(2)]
+    if mode not in MOMENTUM_TIMEOUTS or (mode != "backtest" and len(args) > 1):
+        await send_text(context, chat_id, MOMENTUM_USAGE)
+        return
+    loading = {"papel": "🚀 Calculando momentum...", "historia": "📚 Midiendo 10 años (tarda unos minutos)...",
+               "backtest": "🧪 Corriendo backtest de momentum..."}[mode]
+    await answer_loading(update, loading)
+    report = await run_python_script(
+        "scripts/run_momentum.py",
+        mode,
+        *extra,
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=MOMENTUM_TIMEOUTS[mode],
+    )
+    await send_text(context, chat_id, report)
+
+
 async def action_compare_prompt(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     await send_text(
         context,
@@ -4393,6 +4431,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("amplitud",         market_breadth_handler))
     app.add_handler(CommandHandler("scan",             stock_scan_handler))
     app.add_handler(CommandHandler("ashadow",          buy_shadow_handler))
+    app.add_handler(CommandHandler("momentum",         momentum_handler))
     app.add_handler(CommandHandler("comparar",         compare_assets_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))

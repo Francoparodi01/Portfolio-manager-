@@ -152,3 +152,49 @@ class EventCalendarTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeMomentum:
+    def __init__(self, lists):
+        self.lists = lists                       # {fecha: [tickers locales]}
+
+    def tickers_before(self, day):
+        return list(self.lists.get(day, []))
+
+    def list_before(self, day):
+        return list(self.lists.get(day, []))
+
+
+class MomentumGateTests(BuyGateRotationTests):
+    def install_m(self, lists, **overrides):
+        self.spec['rotation_overrides'] = dict(buy_gate='MOMENTUM', **overrides)
+        self.book = NS(fills=[], qty={'GE': 0, 'AMD': 0, 'NEW1': 0, 'NEW2': 0},
+                       mark=lambda t, now: (1000.0 if t != 'NEW2' else (_ for _ in ()).throw(ValueError('sin precio')), {}))
+        return install_rotation_policy(self.engine, self.spec, self.book, lambda: self.now,
+                                       event_calendar=FakeMomentum(lists))
+
+    def test_planner_buys_outside_list_wait_and_list_enters_as_external_buys(self):
+        audit = self.install_m({date(2026, 11, 3): ['GE', 'NEW1', 'NEW2', 'NOTINBOOK']})
+        out = self.fund([self.decision('GE'), self.decision('AMD'), self.decision('VIST', DecisionType.SELL_PARTIAL)],
+                        external_buys=[dict(ticker='RADAR', reason='Radar elegible: Abrir posición')])
+        actions = {d.ticker: d.action for d in out['decisions']}
+        self.assertEqual(actions['GE'], DecisionType.BUY)
+        self.assertEqual(actions['AMD'], DecisionType.WATCH)
+        self.assertEqual(actions['VIST'], DecisionType.SELL_PARTIAL)          # las ventas del bot siguen
+        ext = out['external_buys']
+        self.assertEqual([e['ticker'] for e in ext], ['NEW1'])               # GE ya decidido; NEW2 sin precio; fuera del replay no
+        self.assertAlmostEqual(ext[0]['amount_ars'], 3000000 / 4)
+        self.assertGreaterEqual(ext[0]['score'], 0.08)
+        self.assertIn(('NEW2', 'momentum_sin_precio'), {(a['ticker'], a['policy']) for a in audit})
+
+    def test_momentum_applies_from_first_cut_even_from_cash(self):
+        self.spec['startup'] = 'nativo'
+        self.now = datetime.fromisoformat(self.spec['cutoffs'][0])
+        self.install_m({date(2026, 11, 2): ['NEW1']})
+        out = self.fund(external_buys=[dict(ticker='RADAR', reason='Radar elegible: Abrir posición')])
+        self.assertEqual([e['ticker'] for e in out['external_buys']], ['NEW1'])
+
+    def test_spec_accepts_momentum(self):
+        now = datetime.fromisoformat('2026-11-30T19:00:00-03:00')
+        spec = parse_spec('ruedas=120 hasta=30/11/2026 arranque=nativo capital=6m buy_gate=momentum', now)
+        self.assertEqual(spec['rotation_overrides'], {'buy_gate': 'MOMENTUM'})

@@ -228,3 +228,62 @@ def test_bot_ashadow_dispatch(monkeypatch, args, mode):
         timeout = 600 if mode == "estudio" else 300
         assert calls == [(("scripts/run_buy_shadow.py", mode, "--no-telegram", "--owner-chat-id", "123"), {"timeout": timeout})]
         assert messages == ["report"]
+
+
+# ---------------------------------------------------------------- diagnósticos exploratorios (01/12)
+
+
+def test_barrier_outcome_target_stop_and_time_exit():
+    idx = pd.bdate_range("2026-01-01", periods=60)
+    close = pd.DataFrame({"SPY": 100.0, "UP": 100.0, "DN": 100.0, "FLAT": 100.0}, index=idx)
+    close.loc[idx[3]:, "UP"] = 120.0          # entra en t+1 = 100; toca +2R (R = 2 ATR) al día 3
+    close.loc[idx[3]:, "DN"] = 90.0
+    ind = SimpleNamespace(close=close[["UP", "DN", "FLAT"]],
+                          atr14=pd.DataFrame(2.5, index=idx, columns=["UP", "DN", "FLAT"]))   # R = 5
+    out, first = bt.barrier_outcomes(ind, cost=0.0, max_sessions=10)
+    assert out["UP"].iloc[0] == pytest.approx(2.0) and first["UP"].iloc[0] == 1.0
+    assert out["DN"].iloc[0] == pytest.approx(-1.0) and first["DN"].iloc[0] == 0.0
+    assert out["FLAT"].iloc[0] == pytest.approx(0.0) and first["FLAT"].iloc[0] == 0.0     # sale por tiempo
+    assert np.isnan(out["FLAT"].iloc[-1])                                                  # sin futuro
+    costed, _ = bt.barrier_outcomes(ind, cost=0.0075, max_sessions=10)
+    assert costed["UP"].iloc[0] == pytest.approx(2.0 - 0.0075 * 100 / 5)
+
+
+def test_momentum_picks_past_winners_and_charges_turnover():
+    n = 700
+    idx = pd.bdate_range("2023-01-02", periods=n)
+    rng = np.random.RandomState(9)
+    cols = {"SPY": 100 * np.cumprod(1 + np.full(n, 0.0003))}
+    for i in range(40):
+        drift = 0.002 if i < 4 else 0.0
+        cols[f"S{i:02d}"] = 50 * np.cumprod(1 + drift + rng.normal(0, 0.005, n))
+    cols["TQQQ"] = 50 * np.cumprod(1 + np.full(n, 0.004))           # nunca entra (no es acción)
+    mo = bt.momentum_backtest(pd.DataFrame(cols, index=idx), samples=200)
+    assert mo is not None and mo.periods >= 15
+    assert mo.cum_net > mo.cum_spy and mo.cum_net > mo.cum_ew
+    assert mo.cum_net_high_cost < mo.cum_net                         # más costo, menos resultado
+    assert mo.excess_ci[0] <= mo.mean_excess <= mo.excess_ci[1]
+
+
+def test_study_diagnostics_are_a_second_message_and_keep_main_window():
+    panel, ev_w, ev_l = _study_panel()
+    plain = bt.run_study(panel, db_events={"planner": ev_w, "setup": ev_l}, samples=200)
+    diag = bt.run_study(panel, db_events={"planner": ev_w, "setup": ev_l}, samples=200, diagnostics=True)
+    assert plain.diagnostics is None and diag.diagnostics is not None
+    assert diag.cells[("planner", 5)].edge == plain.cells[("planner", 5)].edge          # no cambia lo principal
+    assert set(diag.diagnostics.barrier) == {*bt.ALL_TRIGGERS, bt.BASE}
+    text = bt.render_study(diag)
+    main, extra = text.split("\n\n🔬")
+    assert len(main) < 4096 and len(extra) < 4096
+    assert validate_telegram_html(main)[0] and validate_telegram_html("🔬" + extra)[0]
+    assert "Objetivo +2R" in extra and "Momentum 12-1" in extra and "Exploratorio" in extra
+
+
+def test_study_window_is_sliced_to_two_years():
+    rng = np.random.RandomState(1)
+    idx = pd.bdate_range("2021-01-04", periods=900)
+    close = pd.DataFrame({"SPY": 100 * np.cumprod(1 + rng.normal(0.0003, 0.01, 900)),
+                          **{f"N{i}": 50 * np.cumprod(1 + rng.normal(0, 0.01, 900)) for i in range(25)}}, index=idx)
+    panel = {"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": pd.DataFrame(1e6, index=idx, columns=close.columns)}
+    res = bt.run_study(panel, samples=100)
+    assert res.start >= idx[-bt.STUDY_SESSIONS].date()

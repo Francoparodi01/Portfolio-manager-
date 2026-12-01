@@ -2126,6 +2126,38 @@ async def run_market_breadth_job() -> None:
         logger.warning("market_breadth fallo no critico: %s", exc, exc_info=True)
 
 
+MOMENTUM_SHADOW_ENABLED = os.getenv("MOMENTUM_SHADOW_ENABLED", "false").lower() == "true"
+
+
+async def run_momentum_shadow_job() -> None:
+    """Momentum 12-1 shadow post mercado: congela el rebalanceo en papel y avisa por Telegram solo si hoy
+    toca rebalancear (qué comprar y qué vender). No genera órdenes ni toca planes."""
+    if not MOMENTUM_SHADOW_ENABLED:
+        logger.debug("momentum_shadow omitido: disabled")
+        return
+    if not _is_business_day():
+        logger.info("momentum_shadow omitido: %s", market_closed_reason() or "mercado cerrado")
+        return
+    cmd = [sys.executable, "scripts/run_momentum.py", "papel", "--solo-cambios"]
+    logger.info("momentum_shadow iniciando: %s", " ".join(cmd))
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=600)
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            logger.warning("momentum_shadow fallo rc=%s stderr=%s", proc.returncode, err[-1600:])
+            return
+        logger.info("momentum_shadow OK")
+    except asyncio.TimeoutError:
+        logger.warning("momentum_shadow timeout")
+    except Exception as exc:
+        logger.warning("momentum_shadow fallo no critico: %s", exc, exc_info=True)
+
+
 async def run_thesis_shadow_job() -> None:
     """Persist independent forecasts without touching plans or orders."""
     if not THESIS_SHADOW_ENABLED:
@@ -3919,6 +3951,17 @@ async def _scheduler_main() -> None:
             _business_day_cron(hour=17, minute=18),
             id="thesis_shadow",
             name="Independent thesis shadow 17:18 ART",
+            misfire_grace_time=900,
+            max_instances=1,
+            replace_existing=True,
+        )
+    if MOMENTUM_SHADOW_ENABLED:
+        # Después del cierre de EE.UU. (18:00 ART): la señal usa la rueda USD completa de hoy.
+        scheduler.add_job(
+            run_momentum_shadow_job,
+            _business_day_cron(hour=18, minute=40),
+            id="momentum_shadow",
+            name="Momentum 12-1 shadow 18:40 ART",
             misfire_grace_time=900,
             max_instances=1,
             replace_existing=True,
