@@ -1,4 +1,8 @@
-# v5 · momentum sin sesgo de supervivencia (QuantConnect, gratis)
+# v5 · momentum sin sesgo de supervivencia
+
+**Camino vigente: local, sin cuentas (enmienda 2).** Corré `python scripts/v5_local.py` y listo. No hace falta la DB ni QuantConnect.
+La primera vez baja unos 800 símbolos de yfinance (varios minutos) y los guarda en `outputs/v5/local/close.pkl`.
+El resultado sale en pantalla y en `outputs/v5/local/resultados.json`. El camino de QuantConnect de abajo queda como alternativa.
 
 Reglas y criterios: [PREREGISTRO.md](PREREGISTRO.md). No toca producción, DB (solo lectura del radar) ni órdenes.
 

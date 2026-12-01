@@ -94,3 +94,21 @@ Sale de la revisión externa de la rama. No cambia la hipótesis, la regla de se
    - (b) no se da por cerrada por pasar (a).
 
 **Deslistadas, sin cambios:** se mantiene lo acordado en el último protocolo. LEAN no informa el motivo del deslistamiento (desempeño o adquisición), así que aplicar −30% solo a los deslistamientos por desempeño no es reproducible. El caso base es el ciclo de vida real (venta al último precio). El estrés de −30% y −100% castiga todas las deslistadas, también las adquisiciones, así que es más exigente que lo propuesto originalmente, no menos.
+
+## Enmienda 2 (01/12/2026, ~20:00 ART, antes de correr): ejecución local, sin QuantConnect
+Franco decidió no usar QuantConnect ni ninguna cuenta externa. P1 y P2 corren en local con `scripts/v5_local.py`: el mismo motor (modo estricto), las mismas métricas y los mismos criterios C1/C2/C2b.
+
+- **Precios:** yfinance (`auto_adjust`), calendario de SPY.
+- **Membresía:** fja congelada (`sp500_pit.py`).
+- **Tickers:** el ticker de cada fecha se mapea al actual de yfinance con una tabla fija de renombres (`RENAMES`, por ejemplo FB→META y BRK.B→BRK-B).
+- **Límite conocido:** yfinance no tiene precios de las deslistadas (casi todas adquiridas). Faltan de MOM y de EW por igual, así que la corrección es **parcial**.
+- **Tickers reutilizados:** una serie con un hueco interno de más de 60 ruedas se excluye y se lista.
+- **Nueva compuerta de cobertura** (reemplaza la de 98% y 95%): la fracción de integrantes de fja con precio en cada señal tiene que dar mediana ≥ 85% y mínima ≥ 75%. Si no, no hay veredicto.
+- **C3:** solo costo de 1% por lado, con la misma variante. No hay estrés de deslistamiento porque no hay eventos de deslistamiento en yfinance.
+- **P0 (a), paridad entre proveedores:** no aplica, porque el motor y la fuente son los mismos. P0 (b), la reconciliación de +188% contra +162%, sigue siendo informativa (`v5_reconcile_diag.py`, necesita `radar.py`).
+- **Ancla externa sin sesgo:** carteras de Ken French por tamaño y momentum (CRSP, diarias, ponderadas por capitalización), de 2017 al último dato. No decide: sirve para leer el resultado local. Si el exceso local de MOM es mucho mayor que el de Big–High contra el mercado, se refuerza la sospecha de sesgo residual.
+- **Universos:**
+  - SP500_PIT, 0,75%: principal.
+  - SP500_CURRENT, 0,75%.
+  - SP500_PIT, 1%: C3.
+  - RADAR, 0,75%: solo si existe `radar.py`.

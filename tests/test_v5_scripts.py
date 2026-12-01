@@ -143,3 +143,51 @@ def test_reconcile_control_matches_diagnostic():
     rows = dict(R.reconcile(close, str(close.index[300].date()), str(close.index[1000].date())))
     assert rows["D0' reimplementación (control)"]["total"] == pytest.approx(rows["D0 diagnóstico tal cual"]["total"])
     assert set(rows) >= {"D1 sin mirar el futuro", "D2 + costo sobre notional", "E2 diario banda 25% (= papel)"}
+
+
+def test_local_run_matches_momentum_shadow():
+    """v5_local.run (modo Quantia, sin estricto) reproduce momentum_shadow.simulate sobre 2017–2026."""
+    from src.analysis import momentum_shadow as M
+
+    L = _load(ROOT / "scripts" / "v5_local.py", "v5_local_t")
+    rng = np.random.default_rng(4)
+    idx = pd.bdate_range("2015-06-01", "2026-11-30")
+    n = len(idx)
+    cols = {f"T{k:02d}": 50 * np.exp(np.cumsum(rng.normal(0.0004, 0.02, n))) for k in range(30)}
+    cols["SPY"] = 200 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, n)))
+    close = pd.DataFrame(cols, index=idx)
+    close.iloc[rng.random((n, 31)) < 0.005] = np.nan
+    close["SPY"] = cols["SPY"]
+    members = {c for c in close.columns if c != "SPY"}
+    res = L.run(close, lambda d: members, reps=0, label="T", strict=False)
+    start = int(idx.searchsorted(pd.Timestamp(L.START)))
+    ref = M.simulate(close, start, len(idx) - 1, capital=L.CAPITAL)
+    assert [r[2] for r in res["_rebalances"]] == [list(r["names"]) for r in ref.rebalances]
+    assert res["summary"]["full"]["MOM"]["total"] == pytest.approx(float(ref.nav.iloc[-1] / ref.nav.iloc[0] - 1))
+    assert 0 < res["coverage"]["min"] <= res["coverage"]["median"] <= 1.0
+    strict = L.run(close, lambda d: members, reps=0, label="T")
+    assert sum(strict["deferred"].values()) > 0
+
+
+def test_reused_ticker_gap_detection():
+    L = _load(ROOT / "scripts" / "v5_local.py", "v5_local_t2")
+    idx = pd.bdate_range("2016-01-04", periods=400)
+    s = pd.Series(np.arange(400, dtype=float) + 1, index=idx)
+    reused = s.copy()
+    reused.iloc[100:200] = np.nan
+    close = pd.DataFrame({"OK": s, "LATE": s.where(s.index > idx[150]), "REUSED": reused, "SPY": s})
+    assert L.reused_tickers(close) == ["REUSED"]
+    assert L.price_key("FB") == "META" and L.price_key("BRK.B") == "BRK-B" and L.price_key("AAPL") == "AAPL"
+
+
+def test_french_block_parser():
+    L = _load(ROOT / "scripts" / "v5_local.py", "v5_local_t3")
+    lines = ["This file was created by CMPT_ME_PRIOR_RETS_DAILY using the 202609 CRSP database.", "",
+             "  Average Value Weighted Returns -- Daily",
+             ",SMALL LoPRIOR,ME1 PRIOR2,SMALL HiPRIOR,BIG LoPRIOR,ME2 PRIOR2,BIG HiPRIOR",
+             "20170103,   0.50,   0.20,   1.00,  -0.10,   0.30,   1.50",
+             "20170104,  -0.50,   0.10,   0.00,   0.20,   0.10,  -1.00",
+             "", "  Equal Weighted Returns -- Daily", ",SMALL LoPRIOR,ME1 PRIOR2"]
+    df = L.french_block(lines, "HIPRIOR")
+    assert list(df.columns)[-1] == "BIG HiPRIOR" and len(df) == 2
+    assert df["BIG HiPRIOR"].iloc[0] == pytest.approx(0.015)
