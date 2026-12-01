@@ -191,8 +191,30 @@ def run(close: pd.DataFrame, members_fn, h: Hypothesis, *, cost_side: float, rep
         res["coverage_scored"] = {"min": sc[0], "median": sc[len(sc) // 2]}   # informativo: con historia para el puntaje
     if reps > 0:
         res["bootstrap"] = S.bootstrap(series, reps=reps)
+    res["recent"] = recent(dates, series)
+    if rebal:
+        res["last_list"] = {"signal": rebal[-1][0], "names": rebal[-1][2]}
     res["_rebalances"] = rebal
     return res
+
+
+RECENT = (("1m", 21), ("3m", 63), ("6m", 126), ("12m", 252))
+
+
+def recent(dates, series: dict) -> dict:
+    """Cómo viene cada cartera al último cierre (informativo: ventanas cortas, no decide nada)."""
+    n = len(dates)
+    out = {}
+    last_year = dates[-1].year
+    ytd_base = max((i for i, d in enumerate(dates) if d.year < last_year), default=None)
+    for k, v in series.items():
+        v = np.asarray(v, dtype=float)
+        row = {lbl: float(v[-1] / v[n - 1 - w] - 1) for lbl, w in RECENT if n - 1 - w >= 0}
+        if ytd_base is not None:
+            row["ytd"] = float(v[-1] / v[ytd_base] - 1)
+        out["STRAT" if k == "MOM" else k] = row
+    out["as_of"] = str(dates[-1])
+    return out
 
 
 def criteria(summary: dict, kind: str) -> dict:

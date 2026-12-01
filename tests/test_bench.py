@@ -103,3 +103,16 @@ def test_turnover_on_equity_coverage_scored_and_sharpe_ci():
                                         "criteria": {"C1": True, "C2": True, "C2b": False},
                                         "bootstrap": {"sharpe_mom_ew": {"lo": 0.05}, "cagr_mom_ew": {"lo": -0.1}}},
                                        {"criteria": {"C1": True, "C2": True}}, "riesgo")
+
+
+def test_recent_windows_and_last_list():
+    close = panel()
+    members = {c for c in close.columns if c != "SPY"}
+    res = B.run(close, lambda d: members, B.load_hypothesis("momentum_12_1"), cost_side=0.0075, reps=0)
+    rec = res["recent"]
+    spy = close["SPY"].loc[:B.END]
+    assert rec["SPY"]["12m"] == pytest.approx(spy.iloc[-1] / spy.iloc[-253] - 1)
+    base = spy[spy.index.year < spy.index[-1].year].iloc[-1]
+    assert rec["SPY"]["ytd"] == pytest.approx(spy.iloc[-1] / base - 1)
+    assert set(rec) >= {"STRAT", "EW", "MIX", "SPY", "as_of"}
+    assert res["last_list"]["names"] == res["_rebalances"][-1][2]

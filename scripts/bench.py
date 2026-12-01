@@ -46,6 +46,14 @@ def fmt(res: dict) -> str:
     else:
         c1 = f"CAGR vs EW {c['excess_vs_ew']:+.1%}; p1 {c['excess_p1']:+.1%}, p2 {c['excess_p2']:+.1%}"
     out.append(f"   C1 {'✅' if c['C1'] else '❌'} ({c1}) · C2 {'✅' if c['C2'] else '❌'} · C2b {'✅' if c['C2b'] else '❌'}")
+    rec = res.get("recent")
+    if rec:
+        cols = [c for c in ("1m", "3m", "6m", "12m", "ytd") if c in rec.get("SPY", {})]
+        out.append(f"   cómo viene al {rec['as_of']} (informativo, no decide): " + " · ".join(
+            f"{k} " + " ".join(f"{c} {rec[k][c]:+.1%}" for c in cols) for k in ("STRAT", "EW", "MIX", "SPY")))
+    if res.get("last_list"):
+        ll = res["last_list"]
+        out.append(f"   lista de la última señal ({ll['signal']}, {len(ll['names'])}): {' '.join(ll['names'])}")
     if res.get("bootstrap"):
         names = {"cagr_mom_ew": "CAGR STRAT−EW", "sharpe_mom_ew": "Sharpe STRAT−EW", "sharpe_mom_spy": "Sharpe STRAT−SPY", "calmar_mom_spy": "Calmar STRAT−SPY",
                  "sharpe_mix_spy": "Sharpe MIX−SPY", "calmar_mix_spy": "Calmar MIX−SPY"}
