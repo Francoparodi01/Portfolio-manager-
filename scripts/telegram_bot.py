@@ -142,6 +142,12 @@ SCAN_USAGE = (
     "Rupturas con otra ventana: <code>/scan rupturas ruedas=30</code> (entre 10 y 120)"
 )
 SCAN_RUEDAS_RE = re.compile(r"^ruedas=(\d{1,3})$")
+ASHADOW_MODES = {"": "hoy", "hoy": "hoy", "estudio": "estudio"}
+ASHADOW_USAGE = (
+    "Uso: <code>/ashadow</code> (compras por evento del último cierre vs BUY del planner)\n"
+    "<code>/ashadow estudio</code> (mide cada disparador en la historia disponible)"
+)
+ASHADOW_TIMEOUTS = {"hoy": 300, "estudio": 600}
 
 
 def _env_flag(name: str) -> bool:
@@ -991,6 +997,7 @@ def help_text() -> str:
         "<code>/radar_metricas</code>: evidencia prospectiva del ranking.\n"
         "<code>/semana</code>: top 10 semanal del radar vs SPY, con acumulado (lectura).\n"
         "<code>/shadow AMD</code>: tesis 5/20/40 por ticker; no ejecuta.\n"
+        "<code>/ashadow</code>: compras por evento (ruptura, pullback, RS, setup) vs el BUY del planner; <code>/ashadow estudio</code> las mide (shadow).\n"
         "\n<b>Resultados</b>\n"
         "<code>/resumen</code>: resumen semanal de la cartera.\n"
         "<code>/performance</code>: resultados reales con fills/movimientos.\n"
@@ -3461,6 +3468,35 @@ async def action_stock_scan(
     await send_text(context, chat_id, report)
 
 
+async def buy_shadow_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/ashadow [estudio]: compras por evento (shadow) y su medición; no cambia planes."""
+    if not await ensure_allowed_chat(update, context):
+        return
+    chat_id = update.effective_chat.id
+    args = [a.strip().lower() for a in (getattr(context, "args", None) or []) if a.strip()]
+    mode = ASHADOW_MODES.get(args[0] if args else "") if len(args) <= 1 else None
+    if mode is None:
+        await send_text(context, chat_id, ASHADOW_USAGE)
+        return
+    loading = "🧪 Midiendo disparadores de compra (puede tardar)..." if mode == "estudio" else "🧪 Buscando compras por evento..."
+    await answer_loading(update, loading)
+    await action_buy_shadow(context, chat_id, mode)
+
+
+async def action_buy_shadow(context: ContextTypes.DEFAULT_TYPE, chat_id: int, mode: str = "hoy") -> None:
+    if mode not in ASHADOW_TIMEOUTS:
+        await send_text(context, chat_id, ASHADOW_USAGE)
+        return
+    report = await run_python_script(
+        "scripts/run_buy_shadow.py",
+        mode,
+        "--no-telegram",
+        *_owner_cli_args(chat_id),
+        timeout=ASHADOW_TIMEOUTS[mode],
+    )
+    await send_text(context, chat_id, report)
+
+
 async def action_compare_prompt(context: ContextTypes.DEFAULT_TYPE, chat_id: int) -> None:
     await send_text(
         context,
@@ -4356,6 +4392,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("rs",               relative_strength_handler))
     app.add_handler(CommandHandler("amplitud",         market_breadth_handler))
     app.add_handler(CommandHandler("scan",             stock_scan_handler))
+    app.add_handler(CommandHandler("ashadow",          buy_shadow_handler))
     app.add_handler(CommandHandler("comparar",         compare_assets_handler))
     app.add_handler(CommandHandler("agente",           agent_handler))
     app.add_handler(CommandHandler("agent",            agent_handler))

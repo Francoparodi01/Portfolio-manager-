@@ -384,7 +384,7 @@ engine._persist_corporate_action_audit=forbid_write
 if not PARITY:
     install_cash_bridge(engine)  # parity: production never opens positions from cash via the radar
 from src.backtesting.rotation import install_rotation_policy
-ROTATION_AUDIT = install_rotation_policy(engine, SCHEDULE, BOOK, lambda: NOW)
+ROTATION_AUDIT = install_rotation_policy(engine, SCHEDULE, BOOK, lambda: NOW, evidence=EVIDENCE)
 try:
     asyncio.run(run())
 finally:
