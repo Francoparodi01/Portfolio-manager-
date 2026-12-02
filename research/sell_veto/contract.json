@@ -1,6 +1,6 @@
 {
-  "version": "sell-veto-contract-v1",
-  "registered_at": "2026-12-02T01:30:00+00:00",
+  "version": "sell-veto-contract-v1.1",
+  "registered_at": "2026-12-02T03:00:00+00:00",
   "preregistro": "research/sell_veto/PREREGISTRO.md",
   "cohort": {
     "scope": "bot_only",
@@ -9,13 +9,25 @@
     "requires_freeze_ok": true
   },
   "prices": "USD subyacente (yfinance auto_adjust) via usd_symbol_for; control: net_excess canonico CEDEAR ARS",
-  "window": "entrada ultimo cierre <= dia local de la decision; salida primer cierre >= dia + N dias calendario",
+  "window": "entrada ultimo cierre <= dia local de la decision; salida primer cierre >= dia + N dias calendario; la carga cubre desde registered_at aunque pasen mas de --days",
   "cost_per_operation": 0.0075,
   "sensitivity_cost_per_operation": 0.01,
   "primary": {
-    "P1": {"metric": "sell_spy = r_SPY - r_X - 2c", "horizon": "5d", "approve": "lower > 0"},
-    "P2": {"metric": "select = mean(r_otras_posiciones_del_dia) - r_X", "horizon": "5d", "approve": "lower > 0"},
-    "D": {"metric": "sell_spy", "horizon": "20d", "approve": "estimate > 0"}
+    "P1": {
+      "metric": "sell_spy = r_SPY - r_X - 2c",
+      "horizon": "5d",
+      "approve": "lower > 0"
+    },
+    "P2": {
+      "metric": "select = mean(r_otras_posiciones_del_dia) - r_X",
+      "horizon": "5d",
+      "approve": "lower > 0"
+    },
+    "D": {
+      "metric": "sell_spy",
+      "horizon": "20d",
+      "approve": "estimate > 0"
+    }
   },
   "decision_rule": {
     "min_n": 40,
@@ -23,9 +35,26 @@
     "sample": "primeras k ventas posteriores al registro, en orden cronologico, con el menor k que alcanza min_n en min_dates fechas",
     "approve": "P1 y P2 y D",
     "reject": "upper de P1 < 0",
-    "otherwise": "NO_CONCLUYENTE"
+    "otherwise": "NO_CONCLUYENTE",
+    "min_placebo_share": 0.75,
+    "maturity": "sin veredicto hasta que las k ventas de la muestra tengan outcome a 20d",
+    "freeze": "sin veredicto si el freeze no esta verificado como OK (None cuenta como no verificado)"
   },
   "inference": "audit_inference.mean_interval (bloques de fecha, politica por defecto), IC 95%",
-  "placebo_exclusions": ["mismo ticker", "tickers vendidos ese dia", "SPY", "apalancados e inversos (NOT_LONGS)"],
-  "holdings_max_age_days": 5
+  "placebo_exclusions": [
+    "mismo ticker",
+    "tickers vendidos ese dia",
+    "SPY",
+    "apalancados e inversos (NOT_LONGS)"
+  ],
+  "holdings_max_age_days": 5,
+  "veto": {
+    "allowed": "APPROVED y EXECUTED deduplicados juntos por ticker+lado+dia",
+    "blocked": "BLOCKED deduplicado",
+    "ambiguous": "intenciones en ambos grupos: excluidas y contadas",
+    "primary_scope": "juicio = SCORE_GUARD, RISK_REWARD, EVENT_RISK, RISK_GATE (learning_shadow.classify_block_reason)",
+    "secondary_scope": "todos los bloqueos",
+    "descriptive": true
+  },
+  "weighting": "por evento (principal); ponderado por executed_amount_ars informativo"
 }

@@ -1,4 +1,4 @@
-# Auditoría de SELL y veto: pre-registro (registrado 02/12/2026 01:30 UTC = 01/12 22:30 ART, antes de mirar datos)
+# Auditoría de SELL y veto: pre-registro (inicio de la cohorte: 02/12/2026 03:00 UTC = 00:00 ART; enmienda 1 incluida, antes de mirar datos)
 
 **Pregunta:** cuando el bot vende, ¿le va mejor a la cartera que si hubiera mantenido, o que si hubiera vendido otra posición cualquiera del mismo día? Cuando el sistema bloquea una operación, ¿bloquea las peores o bloquea a ciegas?
 
@@ -29,7 +29,7 @@
 - **"Mejorar la rentabilidad total"** = SELL + SPY > 0 neto de costos.
 
 ## Contrato prospectivo (decide)
-- **Cohorte:** ventas con `decided_at ≥ 2026-12-02T01:30:00Z`, con las reglas de producción congeladas (freeze OK).
+- **Cohorte:** ventas con `decided_at ≥ 2026-12-02T03:00:00Z`, con las reglas de producción congeladas (freeze verificado OK).
 - **Muestra:** misma regla que `holdout_contract.json`. Las primeras k ventas en orden cronológico, con el menor k que alcanza **40 ventas en 20 fechas distintas**. Las posteriores no cambian el veredicto.
 - **Inferencia:** `audit_inference.mean_interval` (bootstrap por bloques de fecha que respeta el solapamiento del horizonte), IC 95%.
 - **P1, mejora total:** SELL + SPY a 5 días, límite inferior del IC > 0.
@@ -61,3 +61,24 @@ Métricas: las mismas tres de arriba, más la tasa de veto.
 - La ventana de entrada usa el cierre del día de la decisión, no el precio de ejecución intradiario (igual que la auditoría vigente).
 - 40 casos en 20 fechas puede no alcanzar significancia con efectos de ~2–3%. Si el resultado es NO CONCLUYENTE, eso no es un rechazo.
 - Muchas ventas pueden ser recortes de rebalanceo (`SELL_PARTIAL`), no señales de deterioro. Se informan separadas (descriptivo).
+
+## Enmienda 1 (01/12/2026 ~22:30 ART, antes del inicio de la cohorte; revisión externa)
+1. **Madurez:** no hay veredicto hasta que las k ventas de la muestra tengan outcome a 20d (D se evalúa sobre la muestra completa).
+2. **Freeze:** sin veredicto si el freeze no está verificado como OK. Un freeze no verificado cuenta como no OK.
+3. **Ventana de carga:** cubre desde el inicio de la cohorte aunque pasen más de 180 días.
+4. **Placebo:** P2 solo puede aprobar si al menos el 75% de la muestra tiene placebo válido (otras posiciones con precio). La cobertura se informa siempre.
+5. **Veto:**
+   - Los permitidos (APPROVED ∪ EXECUTED) se deduplican juntos.
+   - Una intención (ticker, lado, día) que aparece permitida y bloqueada se excluye y se cuenta como ambigua.
+   - La discriminación principal usa solo bloqueos de **juicio** (SCORE_GUARD, RISK_REWARD, EVENT_RISK y RISK_GATE, de la clasificación canónica `learning_shadow.classify_block_reason`).
+   - Los mecánicos (fondos, monto mínimo, delta de peso, integridad de precio) y OTHER van solo en el alcance "todos" (secundario).
+6. **Capital:** el análisis principal sigue siendo por evento. La media ponderada por monto vendido (`executed_amount_ars`) se informa aparte. La simulación de cartera completa queda para la etapa P2 (impacto económico).
+
+## Lectura de resultados (definida antes de verlos)
+| Resultado | Interpretación |
+|---|---|
+| SELL+SPY > 0 y selectividad > 0 | Detecta deterioro relativo y aporta valor económico |
+| SELL+SPY > 0, selectividad ≈ 0 | La cartera entera rindió peor que SPY: vender cualquier posición para pasar a SPY habría servido. Es evidencia a favor del núcleo SPY, no de la señal de venta |
+| Selectividad > 0, SELL+SPY ≤ 0 | Elige bien qué vender, pero el costo del cambio se come la ventaja |
+| Veto de juicio con discriminación > 0 | Filtra peores operaciones que las que deja pasar |
+| Nada pasa | No hay ventaja operativa demostrada |

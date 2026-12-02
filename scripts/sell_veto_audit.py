@@ -39,6 +39,10 @@ MIN_N = int(CONTRACT["decision_rule"]["min_n"])
 MIN_DATES = int(CONTRACT["decision_rule"]["min_dates"])
 MAX_AGE = timedelta(days=int(CONTRACT["holdings_max_age_days"]))
 SELL_ACTIONS = ("SELL", "SELL_PARTIAL", "SELL_FULL")
+MIN_PLACEBO_SHARE = float(CONTRACT["decision_rule"]["min_placebo_share"])
+# Categorías canónicas de learning_shadow.classify_block_reason.
+JUDGMENT = {"SCORE_GUARD", "RISK_REWARD", "EVENT_RISK", "RISK_GATE"}
+MECHANICAL = {"MIN_TRADE_OR_NOMINAL", "MIN_WEIGHT_DELTA", "FUNDING", "PRICE_INTEGRITY"}
 EXCLUDED = {"SPY", "TQQQ", "SQQQ", "SPXL", "SPXS", "UPRO", "SPXU", "SOXL", "SOXS", "QLD", "QID", "SSO", "SDS", "SH",
             "PSQ", "TECL", "TECS", "VXX", "UVXY", "SVXY", "VIXY", "TNA", "TZA", "FAS", "FAZ", "NUGT", "DUST", "LABU",
             "LABD", "TMF", "TBT"}
@@ -123,6 +127,7 @@ def sell_events(sells: pd.DataFrame, holdings: Holdings, usd: Callable[[str, Opt
                     others.append(s)
         row = {"id": r.id, "decided_at": r.decided_at, "date": r.date, "ticker": ticker, "sym": sym,
                "decision_type": getattr(r, "decision_type", None), "has_holdings": held is not None,
+               "amount_ars": getattr(r, "amount_ars", None),
                "n_others": len(set(others))}
         for h in horizons:
             n = span(h)
@@ -140,6 +145,13 @@ def portfolio_values(ev: pd.DataFrame, h: str, cost: float) -> dict[str, pd.Seri
     rs = pd.to_numeric(ev[f"r_spy_{h}"], errors="coerce")
     ro = pd.to_numeric(ev[f"r_others_{h}"], errors="coerce")
     return {"hold_r_x": rx, "sell_cash": -rx - cost, "sell_spy": rs - rx - 2 * cost, "select": ro - rx}
+
+
+def weighted_mean(values: pd.Series, weights: pd.Series) -> Optional[float]:
+    """Media ponderada por el monto vendido (informativa, sin inferencia)."""
+    w = pd.to_numeric(weights, errors="coerce")
+    ok = values.notna() & w.notna() & (w > 0)
+    return float((values[ok] * w[ok]).sum() / w[ok].sum()) if ok.any() else None
 
 
 def summarize(dates: pd.Series, values: pd.Series, h: str, interval) -> dict:
@@ -164,23 +176,40 @@ def contract_sample(ev: pd.DataFrame, min_n: int = MIN_N, min_dates: int = MIN_D
     return None, {"n": int(len(ok)), "dates": int(ok["date"].nunique()), "reached": False}
 
 
-def contract_verdict(sample: pd.DataFrame, interval, cost: float = COST) -> dict:
+def contract_verdict(sample: pd.DataFrame, interval, cost: float = COST, freeze_ok: Optional[bool] = True) -> dict:
+    """Veredicto del contrato. Sin freeze verificado OK o con ventas sin madurar a 20d, no hay veredicto."""
+    matured_20 = int((pd.to_numeric(sample["r_x_20d"], errors="coerce").notna()
+                      & pd.to_numeric(sample["r_spy_20d"], errors="coerce").notna()).sum())
+    placebo = int(pd.to_numeric(sample["r_others_5d"], errors="coerce").notna().sum())
+    base = {"n": len(sample), "matured_20d": matured_20, "with_placebo": placebo}
+    if freeze_ok is not True:
+        return base | {"verdict": "SIN_VEREDICTO_FREEZE"}
+    if matured_20 < len(sample):
+        return base | {"verdict": "ESPERANDO_20D"}
     p1 = summarize(sample["date"], portfolio_values(sample, "5d", cost)["sell_spy"], "5d", interval)
     p2 = summarize(sample["date"], portfolio_values(sample, "5d", cost)["select"], "5d", interval)
     d = summarize(sample["date"], portfolio_values(sample, "20d", cost)["sell_spy"], "20d", interval)
     ok1 = p1["lower"] is not None and p1["lower"] > 0
-    ok2 = p2["lower"] is not None and p2["lower"] > 0
+    ok2 = placebo >= MIN_PLACEBO_SHARE * len(sample) and p2["lower"] is not None and p2["lower"] > 0
     okd = d["mean"] is not None and d["mean"] > 0
+    base |= {"P1": p1, "P2": p2, "D": d, "P1_ok": ok1, "P2_ok": ok2, "D_ok": okd,
+             "placebo_ok": placebo >= MIN_PLACEBO_SHARE * len(sample)}
     if ok1 and ok2 and okd:
         verdict = "APRUEBA"
     elif p1["upper"] is not None and p1["upper"] < 0:
         verdict = "RECHAZA"
     else:
         verdict = "NO_CONCLUYENTE"
-    return {"P1": p1, "P2": p2, "D": d, "P1_ok": ok1, "P2_ok": ok2, "D_ok": okd, "verdict": verdict}
+    return base | {"verdict": verdict}
 
 
 # --------------------------------------------------------------------------- veto
+
+
+def classify(reason) -> str:
+    from src.analysis.learning_shadow import classify_block_reason
+
+    return classify_block_reason(None if reason is None or (isinstance(reason, float) and np.isnan(reason)) else str(reason))
 
 
 def veto_frame(plans: pd.DataFrame, holdings: Holdings, usd, prices: Prices, horizons=HORIZONS) -> pd.DataFrame:
@@ -190,8 +219,11 @@ def veto_frame(plans: pd.DataFrame, holdings: Holdings, usd, prices: Prices, hor
         held = holdings.at(r.decided_at) or {}
         sym = usd(ticker, held.get(ticker) or "CEDEAR")
         day = date.fromisoformat(r.date)
+        reason = getattr(r, "block_reason", None)
+        blocked = str(r.status).upper() == "BLOCKED"
         row = {"id": r.id, "date": r.date, "ticker": ticker, "sym": sym, "side": "SELL" if r.decision in SELL_ACTIONS else "BUY",
-               "blocked": str(r.status).upper() == "BLOCKED", "block_reason": getattr(r, "block_reason", None)}
+               "blocked": blocked, "block_reason": reason,
+               "block_category": classify(reason) if blocked else None}
         for h in horizons:
             row[f"r_x_{h}"] = prices.ret(sym, day, span(h))
             row[f"r_spy_{h}"] = prices.ret("SPY", day, span(h))
@@ -199,9 +231,16 @@ def veto_frame(plans: pd.DataFrame, holdings: Holdings, usd, prices: Prices, hor
     return pd.DataFrame(rows)
 
 
-def veto_metrics(vf: pd.DataFrame, h: str, cost: float, interval, diff_interval) -> dict:
-    """Por lado. Resultado direccional: compra = r_X; venta = −r_X (ganar por no tener el papel)."""
+def veto_metrics(vf: pd.DataFrame, h: str, cost: float, interval, diff_interval, scope: str = "juicio") -> dict:
+    """Por lado. Resultado direccional: compra = r_X; venta = −r_X (ganar por no tener el papel).
+
+    `scope="juicio"` (principal): solo bloqueos por juicio (score, riesgo/retorno, evento, riesgo de mercado);
+    los mecánicos (fondos, monto mínimo, delta de peso, integridad de precio) y OTHER quedan afuera.
+    `scope="todos"`: todos los bloqueos (secundario).
+    """
     out = {}
+    if scope == "juicio" and len(vf):
+        vf = vf[~vf["blocked"] | vf["block_category"].isin(JUDGMENT)]
     for side in ("BUY", "SELL"):
         f = vf[vf["side"] == side]
         rx = pd.to_numeric(f[f"r_x_{h}"], errors="coerce")
@@ -217,7 +256,7 @@ def veto_metrics(vf: pd.DataFrame, h: str, cost: float, interval, diff_interval)
         else:
             avoided_vs_spy = (rx - rs)[blk]                   # venta vetada = siguió en el papel en vez de pasar a SPY
             missed = (rs - rx)[blk] > 2 * cost                # vetos que impidieron una venta rentable
-        reasons = (f[b].assign(dir=directional[b]).groupby(f[b]["block_reason"].fillna("(sin motivo)"))["dir"]
+        reasons = (f[b].assign(dir=directional[b]).groupby(f[b]["block_category"].fillna("OTHER"))["dir"]
                    .agg(["count", "mean"]).sort_values("count", ascending=False).head(8))
         out[side] = {
             "allowed": int((a & directional.notna()).sum()), "blocked": int((b & directional.notna()).sum()),
@@ -234,6 +273,22 @@ def veto_metrics(vf: pd.DataFrame, h: str, cost: float, interval, diff_interval)
 
 
 # --------------------------------------------------------------------------- carga (DB solo lectura)
+
+
+def split_intentions(plan_rows: pd.DataFrame, dedupe) -> pd.DataFrame:
+    """Permitidos (APPROVED ∪ EXECUTED) se deduplican juntos; bloqueados aparte. Una intención (ticker, lado, día)
+    que aparece en los dos grupos es ambigua: se excluye de ambos y se cuenta en `ambiguous`."""
+    status = plan_rows["status"].fillna("").astype(str).str.upper()
+    allowed = dedupe(plan_rows[status.isin(["APPROVED", "EXECUTED"])])
+    blocked = dedupe(plan_rows[status.eq("BLOCKED")])
+
+    def key(f):
+        return f["ticker"].astype(str).str.upper() + "|" + f["decision"].astype(str) + "|" + f["date"].astype(str)
+
+    both = set(key(allowed)) & set(key(blocked))
+    out = pd.concat([allowed[~key(allowed).isin(both)], blocked[~key(blocked).isin(both)]], ignore_index=True)
+    out.attrs["ambiguous"] = len(both)
+    return out
 
 
 @dataclass
@@ -255,7 +310,9 @@ async def load(database_url: str, days: int, owner: Optional[int]) -> Loaded:
                                               _prepare_frame, _scope_mask, load_benchmark_candles,
                                               load_viability_decision_log)
 
-    vcfg = ViabilityAuditConfig(database_url=database_url, days=days)
+    # La ventana nunca deja afuera ventas prospectivas: cubre desde el registro aunque pasen más de `days`.
+    since_reg = (pd.Timestamp.now(tz="UTC") - REGISTERED_AT).days + 2
+    vcfg = ViabilityAuditConfig(database_url=database_url, days=max(days, since_reg))
     frame = await load_viability_decision_log(vcfg)
     df = _prepare_frame(frame, HORIZONS)
     df["date"] = decision_dates(df["decided_at"]).values
@@ -272,22 +329,28 @@ async def load(database_url: str, days: int, owner: Optional[int]) -> Loaded:
     sells = df[_scope_mask(df, "bot_only") & df["decision"].isin(SELL_ACTIONS)].copy()
     plan_rows = df[df["source"].fillna("").str.lower().eq("execution_plan")
                    & df["status"].fillna("").str.upper().isin(["APPROVED", "EXECUTED", "BLOCKED"])]
-    plans = pd.concat([dedupe_intentions(plan_rows[plan_rows["status"].str.upper() == s])
-                       for s in ("APPROVED", "EXECUTED", "BLOCKED")], ignore_index=True)
+    plans = split_intentions(plan_rows, dedupe_intentions)
 
     dsn = database_url.replace("postgresql+asyncpg://", "postgresql://")
     conn = await asyncpg.connect(dsn)
     try:
         cols = {r["column_name"] for r in await conn.fetch(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'decision_log'")}
-        if {"block_reason", "decision_type"} <= cols and len(plans):
-            extra = await conn.fetch("SELECT id, block_reason, decision_type AS dt FROM decision_log WHERE id = ANY($1::bigint[])",
-                                     [int(i) for i in pd.concat([plans["id"], sells["id"]]).dropna().unique()])
+        want = [c for c in ("block_reason", "decision_type", "executed_amount_ars") if c in cols]
+        ids = [int(i) for i in pd.concat([plans["id"], sells["id"]]).dropna().unique()]
+        if want and ids:
+            sel = ", ".join("decision_type AS dt" if c == "decision_type" else c for c in want)
+            extra = await conn.fetch(f"SELECT id, {sel} FROM decision_log WHERE id = ANY($1::bigint[])", ids)
             ex = pd.DataFrame([dict(r) for r in extra])
             if len(ex):
-                plans = plans.merge(ex[["id", "block_reason"]], on="id", how="left")
-                sells = sells.merge(ex[["id", "dt"]], on="id", how="left")
-                sells["decision_type"] = sells.get("decision_type", pd.Series(index=sells.index)).fillna(sells["dt"])
+                if "block_reason" in ex:
+                    plans = plans.merge(ex[["id", "block_reason"]], on="id", how="left")
+                keep = [c for c in ("dt", "executed_amount_ars") if c in ex]
+                sells = sells.merge(ex[["id"] + keep], on="id", how="left")
+                if "dt" in sells:
+                    sells["decision_type"] = sells.get("decision_type", pd.Series(index=sells.index)).fillna(sells["dt"])
+                if "executed_amount_ars" in sells:
+                    sells["amount_ars"] = pd.to_numeric(sells["executed_amount_ars"], errors="coerce")
         since = (pd.to_datetime(df["decided_at"], utc=True).min() - MAX_AGE - timedelta(days=1)) if len(df) else None
         snap_cols = {r["column_name"] for r in await conn.fetch(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'portfolio_snapshots'")}
@@ -308,10 +371,9 @@ async def load(database_url: str, days: int, owner: Optional[int]) -> Loaded:
     if manifest is not None:
         freeze_ok = check_manifest(manifest)["status"] == "FROZEN_OK"
     for f in (sells, plans):
-        if "block_reason" not in f.columns:
-            f["block_reason"] = None
-        if "decision_type" not in f.columns:
-            f["decision_type"] = None
+        for c in ("block_reason", "decision_type", "amount_ars"):
+            if c not in f.columns:
+                f[c] = None
     return Loaded(sells=sells, plans=plans, holdings=holdings, canonical=canonical, freeze_ok=freeze_ok)
 
 
@@ -366,6 +428,13 @@ def report(ld: Loaded, ev: pd.DataFrame, vf: pd.DataFrame, interval, diff_interv
         out.append(f"        SELL+efectivo {_ci(res['sell_cash'])}")
         out.append(f"        SELL+SPY      {_ci(res['sell_spy'])}")
         out.append(f"        selectividad  {_ci(res['select'])}")
+    if len(retro):
+        w = retro.get("amount_ars")
+        if w is not None and pd.to_numeric(w, errors="coerce").notna().any():
+            v5 = portfolio_values(retro, "5d", COST)
+            out.append(f"   ponderado por monto vendido (informativo): SELL+SPY 5d {_p(weighted_mean(v5['sell_spy'], w))} · "
+                       f"selectividad 5d {_p(weighted_mean(v5['select'], w))}")
+        out.append(f"   con placebo válido: {int(retro['r_others_5d'].notna().sum())}/{len(retro)}")
     if len(retro) and retro["decision_type"].notna().any():
         for dt, g in retro.groupby(retro["decision_type"].fillna("(sin tipo)")):
             v = portfolio_values(g, "5d", COST)
@@ -376,37 +445,51 @@ def report(ld: Loaded, ev: pd.DataFrame, vf: pd.DataFrame, interval, diff_interv
     out.append(f"\n== Ventas, PROSPECTIVO (contrato {CONTRACT['version']}, desde {REGISTERED_AT}): "
                f"{prog['n']}/{MIN_N} ventas maduras en {prog['dates']}/{MIN_DATES} fechas · freeze "
                f"{'OK' if ld.freeze_ok else 'NO OK' if ld.freeze_ok is False else 'sin verificar'}")
+    if len(pros):
+        out.append(f"   con placebo válido: {int(pros['r_others_5d'].notna().sum())}/{len(pros)} "
+                   f"(el contrato exige ≥ {MIN_PLACEBO_SHARE:.0%} de la muestra)")
     if sample is not None:
-        if ld.freeze_ok is False:
-            out.append("   ⛔ Sin veredicto: las reglas de producción cambiaron desde el registro.")
+        v = contract_verdict(sample, interval, COST, ld.freeze_ok)
+        v_hi = contract_verdict(sample, interval, COST_HI, ld.freeze_ok)
+        dump["verdict"], dump["verdict_cost_hi"] = v, v_hi
+        if v["verdict"] == "SIN_VEREDICTO_FREEZE":
+            out.append("   ⛔ Sin veredicto: el freeze de producción no está verificado como OK.")
+        elif v["verdict"] == "ESPERANDO_20D":
+            out.append(f"   Muestra completa a 5d; esperando maduración a 20d ({v['matured_20d']}/{v['n']}).")
         else:
-            v, v_hi = contract_verdict(sample, interval, COST), contract_verdict(sample, interval, COST_HI)
-            dump["verdict"], dump["verdict_cost_hi"] = v, v_hi
             out.append(f"   P1 SELL+SPY 5d {_ci(v['P1'])} {'✅' if v['P1_ok'] else '❌'}")
-            out.append(f"   P2 selectividad 5d {_ci(v['P2'])} {'✅' if v['P2_ok'] else '❌'}")
+            out.append(f"   P2 selectividad 5d {_ci(v['P2'])} {'✅' if v['P2_ok'] else '❌'}"
+                       + ("" if v["placebo_ok"] else " (placebo insuficiente)"))
             out.append(f"   D  SELL+SPY 20d {_ci(v['D'])} {'✅' if v['D_ok'] else '❌'}")
             out.append(f"   → {v['verdict']} (con 1% por operación: {v_hi['verdict']})")
     else:
         out.append("   en curso: no evaluable")
 
     dump["veto"] = {}
-    out.append(f"\n== Veto, retrospectivo DESCRIPTIVO: {int((~vf['blocked']).sum()) if len(vf) else 0} planes permitidos · "
-               f"{int(vf['blocked'].sum()) if len(vf) else 0} bloqueados (deduplicados por ticker, lado y día)")
-    for h in HORIZONS:
-        if not len(vf):
-            break
-        m = veto_metrics(vf, h, COST, interval, diff_interval)
-        dump["veto"][h] = m
-        for side, s in m.items():
-            if not s["allowed"] and not s["blocked"]:
-                continue
-            d = s["discrimination"]
-            out.append(f"   {h} {side}: permitidos {_p(s['allowed_mean'])} (n={s['allowed']}) · bloqueados "
-                       f"{_p(s['blocked_mean'])} (n={s['blocked']}) · discriminación {_p(d['estimate'])} "
-                       f"[{_p(d['lower'])}; {_p(d['upper'])}] · bloqueados contra SPY {_p(s['avoided_vs_spy'])} · "
-                       f"oportunidades perdidas {s['missed_n']} ({_p(s['missed_share'])})")
-            if h == "5d" and s["by_reason"]:
-                out.append("      por motivo: " + " · ".join(f"{k[:40]} n={n} {_p(mu)}" for k, n, mu in s["by_reason"]))
+    blocked = vf[vf["blocked"]] if len(vf) else vf
+    cats = blocked["block_category"].fillna("OTHER").value_counts().to_dict() if len(blocked) else {}
+    out.append(f"\n== Veto, retrospectivo DESCRIPTIVO: {int((~vf['blocked']).sum()) if len(vf) else 0} intenciones permitidas · "
+               f"{len(blocked)} bloqueadas · {vf.attrs.get('ambiguous', ld.plans.attrs.get('ambiguous', 0))} ambiguas "
+               f"excluidas (deduplicadas por ticker, lado y día)")
+    out.append("   bloqueos por categoría: " + (" · ".join(f"{k} {v}" for k, v in cats.items()) or "—")
+               + f" · juicio = {', '.join(sorted(JUDGMENT))}")
+    for scope in ("juicio", "todos"):
+        dump["veto"][scope] = {}
+        for h in HORIZONS:
+            if not len(vf):
+                break
+            m = veto_metrics(vf, h, COST, interval, diff_interval, scope=scope)
+            dump["veto"][scope][h] = m
+            for side, s in m.items():
+                if not s["allowed"] and not s["blocked"]:
+                    continue
+                d = s["discrimination"]
+                out.append(f"   [{scope}] {h} {side}: permitidos {_p(s['allowed_mean'])} (n={s['allowed']}) · bloqueados "
+                           f"{_p(s['blocked_mean'])} (n={s['blocked']}) · discriminación {_p(d['estimate'])} "
+                           f"[{_p(d['lower'])}; {_p(d['upper'])}] · bloqueados contra SPY {_p(s['avoided_vs_spy'])} · "
+                           f"oportunidades perdidas {s['missed_n']} ({_p(s['missed_share'])})")
+                if h == "5d" and scope == "todos" and s["by_reason"]:
+                    out.append("      por categoría: " + " · ".join(f"{k} n={n} {_p(mu)}" for k, n, mu in s["by_reason"]))
     return out, dump
 
 

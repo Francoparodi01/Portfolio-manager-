@@ -95,13 +95,17 @@ def test_veto_discrimination_sign_and_missed():
     for i, d in enumerate(pd.bdate_range("2026-06-01", periods=40)):
         rows.append({"id": i, "date": str(d.date()), "ticker": "OK", "sym": "OK", "side": "BUY", "blocked": False,
                      "block_reason": None, "r_x_5d": 0.02, "r_spy_5d": 0.01})
+        reason = "riesgo" if i % 2 else "sin fondos"
         rows.append({"id": 100 + i, "date": str(d.date()), "ticker": "BAD", "sym": "BAD", "side": "BUY", "blocked": True,
-                     "block_reason": "riesgo" if i % 2 else "sin fondos", "r_x_5d": -0.03 if i < 36 else 0.05,
-                     "r_spy_5d": 0.01})
-    m = A.veto_metrics(pd.DataFrame(rows), "5d", 0.0075, mean_interval, difference_interval)["BUY"]
+                     "block_reason": reason, "block_category": A.classify(reason),
+                     "r_x_5d": -0.03 if i < 36 else 0.05, "r_spy_5d": 0.01})
+    vf = pd.DataFrame(rows)
+    m = A.veto_metrics(vf, "5d", 0.0075, mean_interval, difference_interval, scope="todos")["BUY"]
     assert m["discrimination"]["estimate"] > 0 and m["discrimination"]["lower"] > 0
     assert m["missed_n"] == 4 and m["avoided_vs_spy"] > 0
-    assert {r[0] for r in m["by_reason"]} == {"riesgo", "sin fondos"}
+    assert {r[0] for r in m["by_reason"]} == {"RISK_GATE", "FUNDING"}
+    j = A.veto_metrics(vf, "5d", 0.0075, mean_interval, difference_interval, scope="juicio")["BUY"]
+    assert j["blocked"] == 20                                   # los de "sin fondos" (mecánicos) quedan afuera
 
 
 def test_report_runs_on_retro_prospective_and_veto():
@@ -111,7 +115,8 @@ def test_report_runs_on_retro_prospective_and_veto():
     ev = pd.concat([retro, pros], ignore_index=True)
     ev["decided_at"] = pd.to_datetime(ev["decided_at"]).dt.tz_localize("UTC")
     ev["has_holdings"], ev["decision_type"] = True, "SELL_FULL"
-    vf = pd.DataFrame([{"date": "2026-06-01", "side": "BUY", "blocked": b, "block_reason": "x", "r_x_5d": r, "r_spy_5d": 0.0,
+    vf = pd.DataFrame([{"date": "2026-06-01", "side": "BUY", "blocked": b, "block_reason": "score guard",
+                        "block_category": "SCORE_GUARD" if b else None, "r_x_5d": r, "r_spy_5d": 0.0,
                         "r_x_20d": r, "r_spy_20d": 0.0} for b, r in [(False, 0.01), (True, -0.02)] * 10])
     ld = A.Loaded(sells=ev, plans=vf, holdings=pd.DataFrame(), canonical={"n": 50, "excess": 0.028,
                                                                        "interval": {"lower": 0.003, "upper": 0.045}},
@@ -119,7 +124,8 @@ def test_report_runs_on_retro_prospective_and_veto():
     lines, dump = A.report(ld, ev, vf, mean_interval, difference_interval)
     text = "\n".join(lines)
     assert "+2.80%" in text and "APRUEBA" in text and "EXPLORATORIO" in text
-    assert dump["prospective_progress"]["reached"] and dump["veto"]["5d"]["BUY"]["blocked"] == 10
+    assert dump["prospective_progress"]["reached"] and dump["veto"]["juicio"]["5d"]["BUY"]["blocked"] == 10
+    assert "con placebo válido" in text
     ld_empty = A.Loaded(sells=ev.iloc[:0], plans=vf.iloc[:0], holdings=pd.DataFrame(), freeze_ok=None)
     lines2, _ = A.report(ld_empty, ev.iloc[:0], vf.iloc[:0], mean_interval, difference_interval)
     assert any("no evaluable" in x for x in lines2)
@@ -177,3 +183,30 @@ def test_load_plumbing_with_fake_db(monkeypatch):
     assert set(ld.plans["status"].str.upper()) == {"EXECUTED", "BLOCKED", "APPROVED"}
     assert (ld.plans.loc[ld.plans["status"].str.upper() == "BLOCKED", "block_reason"] == "riesgo").all()
     assert len(ld.holdings) == 60 and "n" in ld.canonical
+
+
+
+def test_verdict_guards_freeze_maturity_and_placebo():
+    sample, _ = A.contract_sample(_events(30, 3, -0.04))
+    assert A.contract_verdict(sample, mean_interval, freeze_ok=None)["verdict"] == "SIN_VEREDICTO_FREEZE"
+    assert A.contract_verdict(sample, mean_interval, freeze_ok=False)["verdict"] == "SIN_VEREDICTO_FREEZE"
+    young = sample.copy()
+    young.loc[young.index[-5:], "r_x_20d"] = None
+    assert A.contract_verdict(young, mean_interval)["verdict"] == "ESPERANDO_20D"
+    thin = sample.copy()
+    thin.loc[thin.index[: len(thin) // 2], "r_others_5d"] = None
+    v = A.contract_verdict(thin, mean_interval)
+    assert not v["placebo_ok"] and v["verdict"] != "APRUEBA"
+
+
+def test_split_intentions_dedupes_allowed_together_and_drops_ambiguous():
+    from src.analysis.unified_audit import dedupe_intentions
+
+    t = pd.Timestamp("2026-06-01T15:00Z")
+    rows = pd.DataFrame({
+        "id": [1, 2, 3, 4], "ticker": ["AAA", "AAA", "BBB", "BBB"], "decision": ["BUY"] * 4,
+        "status": ["APPROVED", "EXECUTED", "APPROVED", "BLOCKED"],
+        "decided_at": [t, t + pd.Timedelta(hours=1), t, t + pd.Timedelta(hours=2)], "date": ["2026-06-01"] * 4})
+    out = A.split_intentions(rows, dedupe_intentions)
+    assert list(out["id"]) == [2]                    # AAA una sola vez; BBB ambiguo (permitido y bloqueado)
+    assert out.attrs["ambiguous"] == 1
