@@ -1,0 +1,31 @@
+{
+  "version": "sell-veto-contract-v1",
+  "registered_at": "2026-12-02T01:30:00+00:00",
+  "preregistro": "research/sell_veto/PREREGISTRO.md",
+  "cohort": {
+    "scope": "bot_only",
+    "side": "SELL (SELL, SELL_PARTIAL, SELL_FULL)",
+    "definition": "viability_audit: source=execution_plan, status=EXECUTED, outcome canonico; decided_at >= registered_at",
+    "requires_freeze_ok": true
+  },
+  "prices": "USD subyacente (yfinance auto_adjust) via usd_symbol_for; control: net_excess canonico CEDEAR ARS",
+  "window": "entrada ultimo cierre <= dia local de la decision; salida primer cierre >= dia + N dias calendario",
+  "cost_per_operation": 0.0075,
+  "sensitivity_cost_per_operation": 0.01,
+  "primary": {
+    "P1": {"metric": "sell_spy = r_SPY - r_X - 2c", "horizon": "5d", "approve": "lower > 0"},
+    "P2": {"metric": "select = mean(r_otras_posiciones_del_dia) - r_X", "horizon": "5d", "approve": "lower > 0"},
+    "D": {"metric": "sell_spy", "horizon": "20d", "approve": "estimate > 0"}
+  },
+  "decision_rule": {
+    "min_n": 40,
+    "min_dates": 20,
+    "sample": "primeras k ventas posteriores al registro, en orden cronologico, con el menor k que alcanza min_n en min_dates fechas",
+    "approve": "P1 y P2 y D",
+    "reject": "upper de P1 < 0",
+    "otherwise": "NO_CONCLUYENTE"
+  },
+  "inference": "audit_inference.mean_interval (bloques de fecha, politica por defecto), IC 95%",
+  "placebo_exclusions": ["mismo ticker", "tickers vendidos ese dia", "SPY", "apalancados e inversos (NOT_LONGS)"],
+  "holdings_max_age_days": 5
+}
