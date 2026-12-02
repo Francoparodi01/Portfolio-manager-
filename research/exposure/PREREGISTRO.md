@@ -48,3 +48,22 @@ Parámetros fijos, sin optimizar. TREND es de la misma familia que la R2 del est
 ## Expectativa declarada antes de correr
 - **VOLT:** es probable que mejore el Sharpe de forma modesta, porque la volatilidad persiste. Puede quedar por debajo de +0,10.
 - **TREND:** es probable que mejore la caída (2008) y pierda en rebotes en V. Puede fallar E1 en 2010–2026, como la R2.
+
+## Resultado (01/12/2026, ~21:50 ART; commit `1d86b9a`)
+| | TREND | VOLT |
+|---|---|---|
+| Exposición media | 78% | 88% |
+| 1994–2026: CAGR · caída · Sharpe · Calmar | DYN 8,5% · −26,7% · 0,69 · 0,32 / CONST 8,4% · −46,1% · 0,63 · 0,18 | DYN 8,0% · −41,7% · 0,62 · 0,19 / CONST 9,4% · −50,1% · 0,63 · 0,19 |
+| Sharpe DYN−CONST (94–09 / 10–26 / con 1%) | +0,06 (+0,22 / −0,13 / +0,04) | −0,01 (+0,03 / −0,09 / −0,03) |
+| Nulo (p) | **0,004** | 0,060 |
+| Fuera de muestra ^GSPC 1950–1993 | Sharpe −0,05; caída −33,2% contra −36,3% | Sharpe −0,03; caída −43,1% contra −46,7% |
+| Criterios | E1 ❌ E2 ✅ E3 ✅ E4 ❌ E5 ❌ | E1 ❌ E2 ✅ E3 ❌ E4 ❌ E5 ❌ |
+
+FULL 1994–2026: 10,6% · −55,2% · Sharpe 0,63.
+
+**Veredicto:** las dos señales quedan rechazadas.
+
+**Lectura:**
+- TREND tiene información real (p=0,004, consistente con la R2 del estudio de timing).
+- Recorta mucho las caídas lentas (2000–02, 2008), pero en 2010–2026 cuesta rendimiento sin mejorar la caída, y fuera de muestra no mejora el Sharpe y casi no mejora la caída. Es un seguro episódico, no una ventaja robusta.
+- A igual Sharpe, bajar el riesgo con exposición constante (CONST) es equivalente y no necesita señal.

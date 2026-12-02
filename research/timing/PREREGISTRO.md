@@ -39,3 +39,16 @@ Para una muestra de aportes, la regla se recalcula con los precios truncados al 
 - SPY sube la mayor parte del tiempo, así que esperar suele costar.
 - **R1** probablemente quede cerca de 0 o negativa, y no le gane a su placebo.
 - **R2** espera solo en tendencias bajistas. Puede ayudar en 2000–2003 y 2008 y perder en rebotes en V (2020). Resultado incierto.
+
+## Resultado (01/12/2026, ~20:55 ART; commit `ea0354d`)
+SPY 1993-01-29 → 2026-11-30: 389 aportes (03/01/1994 → 19/05/2026). Control de lookahead OK.
+
+| Regla | Media | 1994–2009 | 2010–2026 | 2017–2026 | Espera media | p contra el nulo |
+|---|---|---|---|---|---|---|
+| R1 corrección | −0,55% | −0,59% | −0,51% | −1,05% | 27,5 ruedas | 0,691 |
+| R2 confirmación | +0,20% | +1,27% | −0,83% | −0,91% | 12,1 ruedas | **0,028** |
+| R3 al azar | −0,99% | −0,71% | −1,27% | −1,34% | 32,9 ruedas | — |
+
+**Veredicto:** R1 ❌ (falla T1 y T2). R2 ❌ (falla T1: pasa T2, pero +0,20% < +0,5% y es negativa en 2010–2026).
+
+**Lectura:** hay información de tendencia en SPY, pero toda la ventaja de R2 sale de dos mercados bajistas largos (2000–03 y 2008). Después de 2010 pierde.
