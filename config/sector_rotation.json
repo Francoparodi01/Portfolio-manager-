@@ -28,13 +28,12 @@
     "XLU": ["NEE", "SO", "CEG"]
   },
   "params": {
+    "_nota": "X = exceso vs SPY en las últimas `window` semanas; Y = exceso en las últimas `recent`. Con desde=, el período lo fija el rango.",
     "frequency": "W-FRI",
-    "smooth_span": 3,
-    "ratio_window": 26,
-    "momentum_lag": 4,
-    "momentum_window": 26,
+    "window": 26,
+    "recent": 4,
     "tail_length": 5,
     "history_period": "10y",
-    "forward_weeks": [4, 8]
+    "forward_periods": [4, 8]
   }
 }

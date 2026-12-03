@@ -3899,7 +3899,7 @@ ROTATION_USAGE = (
     "<code>/rotacion</code> (semanal, últimas 26 semanas)\n"
     "<code>/rotacion XLK</code> (con las líderes del sector)\n"
     "<code>/rotacion hasta=15/10/2026</code> (el cuadro a esa fecha)\n"
-    "<code>/rotacion desde=01/09/2026</code> (fuerza relativa medida desde esa fecha)\n"
+    "<code>/rotacion desde=01/09/2026</code> (cuánto le ganó o perdió cada sector a SPY desde esa fecha)\n"
     "<code>/rotacion desde=01/09/2026 hasta=31/10/2026 XLK</code>"
 )
 
