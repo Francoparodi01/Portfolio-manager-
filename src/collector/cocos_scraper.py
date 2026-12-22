@@ -153,6 +153,31 @@ class CocosAuthenticationError(RuntimeError):
     """Raised when Cocos rejects login credentials or MFA."""
 
 
+class CocosLayoutChangedError(ValueError):
+    """Cocos muestra tenencia valorizada pero el parser no reconoce ninguna posición.
+
+    Es determinista: reintentar no lo arregla, hace falta adaptar el parser.
+    Hereda de ValueError para no romper a quien ya captura la validación genérica.
+    """
+
+    def __init__(self, message: str, *, forensics_dir: str | None = None):
+        super().__init__(message)
+        self.forensics_dir = forensics_dir
+
+
+# Throttle de evidencia: una captura por motivo cada N segundos (evita miles de PNG en loop).
+SCREENSHOT_MIN_INTERVAL_S = int(os.getenv("SCREENSHOT_MIN_INTERVAL_S", "600"))
+FORENSICS_MIN_INTERVAL_S = int(os.getenv("FORENSICS_MIN_INTERVAL_S", "1800"))
+FORENSICS_DIR = os.getenv("FORENSICS_DIR", "/app/logs/forensics")
+FORENSICS_MAX_API_RESPONSES = 60
+
+# Endpoints de cartera si la página no los pidió sola. Primero el que usa la web desde dic 2026.
+PORTFOLIO_API_FALLBACK_URLS = (
+    "https://api.cocos.capital/api/v3/portfolio?period=MAX&domain=BROKER&include=costBasis,allocation,cash,composition",
+    "https://api.cocos.capital/api/portfolio?currency=ARS&from=BROKER",
+)
+
+
 class TelegramMFA:
     """
     Maneja el flujo MFA via Telegram.
@@ -383,8 +408,22 @@ class CocosCapitalScraper:
             await self._playwright.stop()
         logger.info("Browser cerrado")
 
+    _evidence_last_ts: dict[str, float] = {}
+
+    @classmethod
+    def _evidence_allowed(cls, key: str, min_interval_s: int) -> bool:
+        now = time.monotonic()
+        last = cls._evidence_last_ts.get(key)
+        if last is not None and now - last < min_interval_s:
+            return False
+        cls._evidence_last_ts[key] = now
+        return True
+
     async def _screenshot(self, name: str):
         if not self._cfg.screenshot_on_failure or not self._page:
+            return
+        if not self._evidence_allowed(f"shot:{name}", SCREENSHOT_MIN_INTERVAL_S):
+            logger.debug("Screenshot %s omitido por throttle", name)
             return
         os.makedirs(self._cfg.screenshot_dir, exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -394,6 +433,71 @@ class CocosCapitalScraper:
             logger.warning(f"Screenshot: {path}")
         except Exception as e:
             logger.error(f"Screenshot falló: {e}")
+
+    async def _save_forensics(
+        self,
+        reason: str,
+        *,
+        errors: list[str] | None = None,
+        api_responses: list[dict[str, Any]] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Guarda lo necesario para corregir el parser sin volver a scrapear.
+
+        Escribe en FORENSICS_DIR/<ts>_<reason>/: meta.json, api_NN.json (cuerpos
+        JSON de api.cocos.capital vistos durante la carga, sin headers ni
+        cookies), page.html, page_text.txt y screenshot.png. Una vez por motivo
+        cada FORENSICS_MIN_INTERVAL_S.
+        """
+        if not self._page or not self._evidence_allowed(f"forensics:{reason}", FORENSICS_MIN_INTERVAL_S):
+            return None
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out = Path(FORENSICS_DIR) / f"{ts}_{reason}"
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            index = []
+            for i, item in enumerate((api_responses or [])[:FORENSICS_MAX_API_RESPONSES]):
+                fname = f"api_{i:02d}.json"
+                (out / fname).write_text(
+                    json.dumps(item.get("payload"), ensure_ascii=False, indent=2, default=str),
+                    encoding="utf-8",
+                )
+                index.append({"file": fname, "url": item.get("url"), "status": item.get("status")})
+            page_url = self._page.url
+            try:
+                title = await self._page.title()
+            except Exception:
+                title = None
+            try:
+                (out / "page.html").write_text(await self._page.content(), encoding="utf-8")
+            except Exception as exc:
+                logger.debug("forensics html fallo: %s", exc)
+            try:
+                text = await self._page.evaluate("() => document.body ? document.body.innerText : ''")
+                (out / "page_text.txt").write_text(text or "", encoding="utf-8")
+            except Exception as exc:
+                logger.debug("forensics text fallo: %s", exc)
+            try:
+                await self._page.screenshot(path=str(out / "screenshot.png"), full_page=True)
+            except Exception as exc:
+                logger.debug("forensics screenshot fallo: %s", exc)
+            meta = {
+                "reason": reason,
+                "captured_at": ts,
+                "page_url": page_url,
+                "title": title,
+                "errors": errors or [],
+                "api_responses": index,
+                **(extra or {}),
+            }
+            (out / "meta.json").write_text(
+                json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+            )
+            logger.warning("Forense guardado: %s (%d respuestas API)", out, len(index))
+            return str(out)
+        except Exception as exc:
+            logger.error("No se pudo guardar forense %s: %s", reason, exc)
+            return None
 
     async def _check_dom_fingerprint(self, page_key: str) -> tuple[str, str]:
         html = await self._page.content()
@@ -647,7 +751,8 @@ class CocosCapitalScraper:
         path = parsed.path.rstrip("/").lower()
         if path.endswith("/api/portfolio/balance"):
             return "balance"
-        if path.endswith(("/api/portfolio", "/api/v2/portfolio")):
+        # Dic 2026: la web pasó a /api/v3/portfolio (mismo esquema `data` que v2).
+        if path.endswith(("/api/portfolio", "/api/v2/portfolio", "/api/v3/portfolio")):
             return "portfolio"
         return None
 
@@ -1250,6 +1355,7 @@ class CocosCapitalScraper:
             return True
 
         except Exception as e:
+            await self._save_forensics("login_failure", errors=[f"{type(e).__name__}: {e}"])
             await self._screenshot("login_failure")
             logger.error(f"Login fallido: {e}")
             raise
@@ -1271,9 +1377,25 @@ class CocosCapitalScraper:
             portfolio_balance_payloads: list[Any] = []
             seen_api_urls: set[str] = set()
             response_tasks: list[asyncio.Task] = []
+            api_responses: list[dict[str, Any]] = []  # todo JSON de api.cocos.capital, para forense
+
+            async def capture_api_response(response) -> None:
+                if len(api_responses) >= FORENSICS_MAX_API_RESPONSES:
+                    return
+                if "api.cocos.capital" not in (urlparse(response.url).hostname or ""):
+                    return
+                try:
+                    if "json" not in response.headers.get("content-type", "").lower():
+                        return
+                    api_responses.append(
+                        {"url": response.url, "status": response.status, "payload": await response.json()}
+                    )
+                except Exception:
+                    pass
 
             async def handle_response(response) -> None:
                 url = response.url
+                await capture_api_response(response)
                 kind = self._portfolio_api_endpoint_kind(url)
                 if not kind or url in seen_api_urls:
                     return
@@ -1325,10 +1447,10 @@ class CocosCapitalScraper:
                     portfolio_balance_payloads[-1] if portfolio_balance_payloads else None
                 )
 
-                if portfolio_payload is None:
-                    portfolio_payload = await self._fetch_json_in_page(
-                        "https://api.cocos.capital/api/portfolio?currency=ARS&from=BROKER"
-                    )
+                for fallback_url in PORTFOLIO_API_FALLBACK_URLS:
+                    if portfolio_payload is not None:
+                        break
+                    portfolio_payload = await self._fetch_json_in_page(fallback_url)
                 if balance_payload is None:
                     balance_payload = await self._fetch_json_in_page(
                         "https://api.cocos.capital/api/portfolio/balance?currency=ARS&period=MAX"
@@ -1381,10 +1503,40 @@ class CocosCapitalScraper:
 
                 errors = snapshot.validate()
                 if errors:
+                    if response_tasks:
+                        await asyncio.gather(*response_tasks, return_exceptions=True)
+                    layout_changed = not positions and float(total_value) > 0
+                    reason = "layout_changed" if layout_changed else "validation_failed"
+                    forensics_dir = await self._save_forensics(
+                        reason,
+                        errors=errors,
+                        api_responses=api_responses,
+                        extra={
+                            "total_value_ars": str(total_value),
+                            "cash_ars": str(cash),
+                            "positions_parsed": len(positions),
+                            "portfolio_api_payload_seen": portfolio_payload is not None,
+                            "balance_api_payload_seen": balance_payload is not None,
+                            "confidence": confidence.summary(),
+                        },
+                    )
                     await self._screenshot("portfolio_validation_failure")
+                    if layout_changed:
+                        raise CocosLayoutChangedError(
+                            f"Validación fallida: {errors}; tenencia ${total_value} visible y "
+                            f"0 posiciones parseadas (URL {self._page.url})",
+                            forensics_dir=forensics_dir,
+                        )
                     raise ValueError(f"Validación fallida: {errors}")
 
                 if not confidence.is_acceptable(self._cfg.min_confidence_score):
+                    if response_tasks:
+                        await asyncio.gather(*response_tasks, return_exceptions=True)
+                    await self._save_forensics(
+                        "low_confidence",
+                        api_responses=api_responses,
+                        extra={"confidence": confidence.summary(), "positions_parsed": len(positions)},
+                    )
                     await self._screenshot("portfolio_low_confidence")
                     raise ValueError(
                         f"Confidence {confidence.score:.2f} < {self._cfg.min_confidence_score}. "

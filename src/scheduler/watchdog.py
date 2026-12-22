@@ -7,6 +7,11 @@ deadline passed without an artifact is re-run once and reported on Telegram.
 
 Pure decision logic (``missing_slots``) is separate from the DB reads and
 the job calls, so it can be tested without a scheduler.
+
+Slots that need a fresh portfolio are not re-run while the Cocos portfolio
+reader has an open incident (``upstream_down``): the re-run cannot leave a
+trace and only adds noise (incident 04/12/2026). They stay eligible, so they
+are re-run if Cocos recovers before their last retry.
 """
 
 from __future__ import annotations
@@ -29,6 +34,10 @@ class Slot:
     start: time  # scheduled time
     due: time  # no artifact by then = missed
     last_retry: time  # do not re-run after this (market closed, data stale, etc.)
+
+
+# Artifacts that cannot be produced without a fresh Cocos portfolio.
+PORTFOLIO_DEPENDENT = frozenset({"plans", "portfolio"})
 
 
 SLOTS: tuple[Slot, ...] = (
@@ -110,13 +119,18 @@ class Watchdog:
         notify: Callable[[str], None],
         now: Callable[[], datetime],
         is_business_day: Callable[[datetime], bool],
+        upstream_down: Callable[[], Optional[str]] = lambda: None,
+        on_event: Callable[[dict], None] = lambda event: None,
     ):
         self.database_url = database_url
         self.jobs = jobs
         self.notify = notify
         self.now = now
         self.is_business_day = is_business_day
+        self.upstream_down = upstream_down
+        self.on_event = on_event
         self.attempted: dict[date, set[str]] = {}
+        self.blocked_notified: set[date] = set()
 
     async def check(self) -> list[str]:
         now = self.now()
@@ -126,12 +140,22 @@ class Watchdog:
         attempted = self.attempted.setdefault(today, set())
         for old in [d for d in self.attempted if d != today]:
             self.attempted.pop(old, None)
+        self.blocked_notified &= {today}
         artifacts = await fetch_artifacts(self.database_url, today)
         report = []
+        blocked: list[str] = []
+        down_reason: Optional[str] = None
         for slot in missing_slots(now, artifacts, attempted):
             job = self.jobs.get(slot.name)
             if job is None:
                 continue
+            if slot.artifact in PORTFOLIO_DEPENDENT:
+                down_reason = down_reason or self.upstream_down()
+                if down_reason:
+                    # Not marked as attempted: re-run once Cocos is back, while still useful.
+                    blocked.append(slot.label)
+                    report.append(f"{slot.name}:blocked")
+                    continue
             attempted.add(slot.name)
             self.notify(f"⏰ <b>Vigilante</b>: no hay rastro de <b>{slot.label}</b>. Lo vuelvo a correr ahora.")
             error: Optional[str] = None
@@ -147,4 +171,17 @@ class Watchdog:
                 detail = f" Error: <code>{error}</code>" if error else " El reintento tampoco dejó rastro."
                 self.notify(f"❌ <b>Vigilante</b>: {slot.label} sigue faltando.{detail} Revisá el scheduler.")
                 report.append(f"{slot.name}:failed")
+                self.on_event({
+                    "event": "watchdog_failed",
+                    "slot": slot.name,
+                    "label": slot.label,
+                    "error": error,
+                    "at": now.isoformat(),
+                })
+        if blocked and today not in self.blocked_notified:
+            self.blocked_notified.add(today)
+            self.notify(
+                f"⏸ <b>Vigilante</b>: no reintento {', '.join(blocked)}: la lectura de cartera de Cocos "
+                f"está caída ({down_reason}). Lo reintento solo si Cocos vuelve a tiempo."
+            )
         return report

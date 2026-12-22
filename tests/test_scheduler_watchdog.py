@@ -146,3 +146,37 @@ def test_formal_analysis_falls_back_to_a_recent_snapshot(monkeypatch):
     monkeypatch.setattr(runner, "_latest_snapshot_age_hours", old)
     asyncio.run(runner.run_daily_analysis(formal=True, notify=False))
     assert not cmds and any("no corrió" in t for t in sent)
+
+
+def test_watchdog_does_not_rerun_portfolio_dependent_slots_while_cocos_is_down(monkeypatch):
+    ran = []
+
+    async def job():
+        ran.append(1)
+
+    dog, sent = _watchdog(monkeypatch, [{}, {}], job)
+    dog.upstream_down = lambda: "Cocos cambió la página de Portfolio"
+    assert asyncio.run(dog.check()) == ["analysis_11:blocked"]
+    assert ran == [] and len(sent) == 1 and "Cocos" in sent[0]
+    # siguiente chequeo: sin aviso repetido; si Cocos vuelve, reintenta
+    assert asyncio.run(dog.check()) == ["analysis_11:blocked"]
+    assert len(sent) == 1
+    dog.upstream_down = lambda: None
+
+    async def fake_fetch(url, day):
+        return {"plans": [_at(11, 55)]} if ran else {}
+
+    monkeypatch.setattr(wd, "fetch_artifacts", fake_fetch)
+    assert asyncio.run(dog.check()) == ["analysis_11:recovered"]
+    assert ran == [1]
+
+
+def test_watchdog_failure_is_recorded_for_the_oncall_agent(monkeypatch):
+    async def job():
+        return None
+
+    dog, sent = _watchdog(monkeypatch, [{}, {}], job)
+    events = []
+    dog.on_event = events.append
+    assert asyncio.run(dog.check()) == ["analysis_11:failed"]
+    assert events and events[0]["event"] == "watchdog_failed" and events[0]["slot"] == "analysis_11"
