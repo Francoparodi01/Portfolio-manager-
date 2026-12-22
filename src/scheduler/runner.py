@@ -75,6 +75,7 @@ from src.collector.cocos_scraper import (
     CocosAccessBlockedError,
     CocosAuthenticationError,
     CocosCapitalScraper,
+    CocosSessionExpiredError,
 )
 from src.collector.cocos_history import candles_to_frame
 from src.collector.db import PortfolioDatabase
@@ -2559,6 +2560,7 @@ class IntradayManager:
         access_block_until: float = 0.0
         consecutive_failures: int = 0
         account_scraper: CocosCapitalScraper | None = None
+        last_session_relogin_ts: float | None = None
         # Circuit breaker: sin esto, una falla de parseo reintentaba cada ~6 s (incidente 04/12/2026).
         breaker = scraper_health.ScraperBreaker()
         portfolio_backoff_until: float = 0.0
@@ -2616,6 +2618,39 @@ class IntradayManager:
                 logger.debug("No se pudo cerrar scraper persistente: %s", exc)
             finally:
                 account_scraper = None
+
+        async def open_account_scraper(*, force_credentials: bool = False) -> None:
+            nonlocal account_scraper
+            account_scraper = CocosCapitalScraper(self.cfg.scraper)
+            try:
+                await account_scraper.__aenter__()
+                await account_scraper.login(force_credentials=force_credentials)
+                logger.info("Scraper loop: sesion de cuenta persistente iniciada")
+            except Exception:
+                await close_account_scraper()
+                raise
+
+        async def scrape_portfolio_relogin_once(*, force_refresh: bool):
+            """Si la sesion vencio, vuelve a entrar y lee de nuevo en la misma vuelta.
+
+            Un solo reingreso por ventana de cooldown: si vuelve a vencer antes, sigue
+            el camino de falla de autenticacion y el scraper se pausa.
+            """
+            nonlocal last_session_relogin_ts
+            try:
+                return await account_scraper.scrape_portfolio(force_refresh=force_refresh)
+            except CocosSessionExpiredError as exc:
+                relogin_ts = time.monotonic()
+                if (
+                    last_session_relogin_ts is not None
+                    and relogin_ts - last_session_relogin_ts < COCOS_AUTH_FAILURE_COOLDOWN_SECONDS
+                ):
+                    raise
+                last_session_relogin_ts = relogin_ts
+                logger.warning("Scraper loop: sesion de Cocos vencida; vuelvo a entrar: %s", exc)
+                await close_account_scraper()
+                await open_account_scraper(force_credentials=True)
+                return await account_scraper.scrape_portfolio(force_refresh=force_refresh)
 
         try:
             while self._running:
@@ -2739,14 +2774,7 @@ class IntradayManager:
                         await _redis_set(SCRAPER_LOCK_KEY, lock_reason, ex=300)
                         await db.connect()
                         if account_scraper is None:
-                            account_scraper = CocosCapitalScraper(self.cfg.scraper)
-                            try:
-                                await account_scraper.__aenter__()
-                                await account_scraper.login()
-                                logger.info("Scraper loop: sesion de cuenta persistente iniciada")
-                            except Exception:
-                                await close_account_scraper()
-                                raise
+                            await open_account_scraper()
 
                         portfolio_refreshed = False
                         saved_movements = 0
@@ -2754,7 +2782,7 @@ class IntradayManager:
                         reconciled_fills = 0
                         manual_fills = 0
                         if should_refresh_portfolio:
-                            snapshot = await account_scraper.scrape_portfolio(
+                            snapshot = await scrape_portfolio_relogin_once(
                                 force_refresh=refresh_request is not None
                             )
                             _assign_configured_snapshot_owner(
@@ -2886,7 +2914,10 @@ class IntradayManager:
                                 "cedears": cedears_count,
                                 "market_rows": market_rows,
                             }
-                        consecutive_failures = 0
+                        # Una vuelta de solo movimientos no borra las fallas de cartera: si no,
+                        # nunca se llega a 3 y la sesion no se recicla (incidente 07/12/2026).
+                        if portfolio_refreshed or breaker.count == 0:
+                            consecutive_failures = 0
 
                 except asyncio.CancelledError:
                     raise

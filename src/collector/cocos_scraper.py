@@ -153,6 +153,10 @@ class CocosAuthenticationError(RuntimeError):
     """Raised when Cocos rejects login credentials or MFA."""
 
 
+class CocosSessionExpiredError(CocosAuthenticationError):
+    """La sesión guardada venció: Cocos pide login, pero no rechazó credenciales."""
+
+
 class CocosLayoutChangedError(ValueError):
     """Cocos muestra tenencia valorizada pero el parser no reconoce ninguna posición.
 
@@ -615,6 +619,25 @@ class CocosCapitalScraper:
         path = urlparse(url or "").path.rstrip("/")
         return path in ("/login", "/sign-in")
 
+    async def _is_login_screen(self) -> bool:
+        """Pantalla de login visible, aunque la SPA no haya cambiado la URL.
+
+        Con la sesion vencida Cocos puede mostrar el formulario de login sin
+        que page.url sea /sign-in; el chequeo por URL solo no alcanza.
+        """
+        if not self._page:
+            return False
+        if self._is_login_url(self._page.url or ""):
+            return True
+        try:
+            emails = await self._visible_input_elements(SELECTORS["login"]["username"])
+            if not emails:
+                return False
+            passwords = await self._visible_input_elements(SELECTORS["login"]["password"])
+        except Exception:
+            return False
+        return bool(passwords)
+
     @staticmethod
     def _is_portfolio_url(url: str) -> bool:
         path = urlparse(url or "").path.rstrip("/")
@@ -634,6 +657,8 @@ class CocosCapitalScraper:
             or "enroll-validate-2fa" in normalized_url
             or "trusted-device" in normalized_url
         ):
+            return False
+        if await self._is_login_screen():
             return False
         if self._is_portfolio_url(url):
             return True
@@ -1077,17 +1102,20 @@ class CocosCapitalScraper:
         return False
 
     @timed("scraper.login")
-    async def login(self) -> bool:
+    async def login(self, *, force_credentials: bool = False) -> bool:
         """
         Login en Cocos Capital.
         Si la plataforma pide MFA, usa TOTP automático o fallback manual,
         pero sin enviar notificaciones de Telegram por login/MFA.
+
+        force_credentials: no revalida la sesión guardada (ya se sabe vencida).
+        Las cookies del dispositivo de confianza se conservan.
         """
         if self._is_logged_in:
             return True
 
         try:
-            if await self._restore_saved_session():
+            if not force_credentials and await self._restore_saved_session():
                 return True
 
             logger.info("Navegando a Cocos Capital...")
@@ -1429,7 +1457,7 @@ class CocosCapitalScraper:
                 )
                 if self._is_login_url(self._page.url or ""):
                     self._is_logged_in = False
-                    raise CocosAuthenticationError(
+                    raise CocosSessionExpiredError(
                         "La sesion persistente vencio durante el refresh de portfolio"
                     )
                 await self._page.wait_for_load_state("domcontentloaded", timeout=60_000)
@@ -1555,6 +1583,13 @@ class CocosCapitalScraper:
                 return snapshot
 
             except PlaywrightTimeout as e:
+                if await self._is_login_screen():
+                    self._is_logged_in = False
+                    await self._screenshot("portfolio_session_expired")
+                    raise CocosSessionExpiredError(
+                        "La sesion persistente vencio durante el refresh de portfolio: "
+                        f"Cocos muestra el login (URL {self._page.url})"
+                    ) from e
                 logger.warning(f"Timeout intento {attempt + 1}/{self._cfg.retry_attempts}: {e}")
                 if attempt == self._cfg.retry_attempts - 1:
                     await self._screenshot("portfolio_timeout")

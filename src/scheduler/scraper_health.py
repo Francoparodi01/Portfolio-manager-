@@ -45,7 +45,7 @@ def classify_failure(exc: BaseException) -> str:
     text = str(exc)
     if name == "CocosLayoutChangedError":
         return "layout_changed"
-    if name == "CocosAuthenticationError":
+    if name in ("CocosAuthenticationError", "CocosSessionExpiredError"):
         return "auth_failed"
     if name == "CocosAccessBlockedError":
         return "access_blocked"
