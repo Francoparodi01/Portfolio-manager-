@@ -351,16 +351,16 @@ async def main(args: argparse.Namespace) -> int:
         if args.latest_report:
             theses = await store.latest_theses(owner_chat_id=owner_chat_id)
             metrics = await store.evaluation_metrics(owner_chat_id=owner_chat_id)
-            if args.telegram_format:
-                print(stale_notice(theses), end="")
             if args.tickers:
                 ticker = str(args.tickers[0]).upper()
+                filtered = [item for item in theses if item.ticker.upper() == ticker]
                 if args.telegram_format:
+                    print(stale_notice(filtered), end="")
                     print(render_shadow_ticker_telegram_report(theses, ticker, metrics=metrics))
                 else:
-                    filtered = [item for item in theses if item.ticker.upper() == ticker]
                     print(render_shadow_report(filtered, metrics=metrics))
             elif args.telegram_format:
+                print(stale_notice(theses), end="")
                 print(render_shadow_telegram_report(theses, metrics=metrics))
             else:
                 print(render_shadow_report(theses, metrics=metrics))
