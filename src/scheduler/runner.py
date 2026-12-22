@@ -149,8 +149,10 @@ SENTIMENT_OLLAMA_TIMEOUT_SECONDS = float(os.getenv("SENTIMENT_OLLAMA_TIMEOUT_SEC
 SENTIMENT_OFFHOURS_ALERT_TTL_SECONDS = int(
     os.getenv("SENTIMENT_OFFHOURS_ALERT_TTL_SECONDS", "604800")
 )
-THESIS_SHADOW_ENABLED = os.getenv("THESIS_SHADOW_ENABLED", "true").lower() == "true"
-LEARNING_SHADOW_ENABLED = os.getenv("LEARNING_SHADOW_ENABLED", "true").lower() == "true"
+# En pausa desde el 22/12/2026: thesis fallaba en todas las corridas y learning repetía la misma
+# evidencia desde octubre. Para reactivarlos, poner la variable en "true" en .env.
+THESIS_SHADOW_ENABLED = os.getenv("THESIS_SHADOW_ENABLED", "false").lower() == "true"
+LEARNING_SHADOW_ENABLED = os.getenv("LEARNING_SHADOW_ENABLED", "false").lower() == "true"
 RADAR_AUDIT_CAPTURE_ENABLED = os.getenv("RADAR_AUDIT_CAPTURE_ENABLED", "true").lower() == "true"
 RADAR_DISCOVERY_LEDGER_ENABLED = os.getenv(
     "RADAR_DISCOVERY_LEDGER_ENABLED", "false"

@@ -65,6 +65,7 @@ from src.analysis.manual_market_events import (
     render_manual_market_events_html,
 )
 from src.analysis.signal_aggregator import load_sentiment_contexts
+from src.analysis.thesis_shadow import is_stale_forecast
 from src.analysis.audit_scope import (
     classify_decision_audit_scope,
     ensure_decision_audit_scope_columns,
@@ -421,6 +422,7 @@ async def _load_latest_shadow_contexts(
     """Carga el último shadow 20r para mostrar contexto en el radar.
 
     Es una capa descriptiva: no cambia ranking, status, sizing ni persistencia operativa.
+    Un pronóstico viejo se descarta: el radar lo mostraría como si fuera de hoy.
     """
     clean_tickers = sorted({str(t or "").upper().strip() for t in tickers if str(t or "").strip()})
     if not clean_tickers:
@@ -460,7 +462,11 @@ async def _load_latest_shadow_contexts(
                 shadow_owner,
                 clean_tickers,
             )
-        return {str(row["ticker"]).upper(): dict(row) for row in rows}
+        return {
+            str(row["ticker"]).upper(): dict(row)
+            for row in rows
+            if not is_stale_forecast(row["as_of_ts"])
+        }
     finally:
         await db.close()
 
