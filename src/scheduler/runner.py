@@ -57,6 +57,7 @@ from src.core.analysis_profile import (
     ANALYSIS_FULL_PROFILE, ANALYSIS_FULL_HOURS_ART, full_analysis_args,
 )
 from src.core.logger import get_logger
+from src.core.log_file import attach_log_file
 from src.core.market_calendar import is_trading_day, market_closed_reason
 from src.core.portfolio_cache import (
     cache_live_portfolio,
@@ -87,6 +88,7 @@ from src.collector.live_portfolio import (
 )
 from src.collector.notifier import TelegramNotifier
 from src.scheduler.watchdog import Watchdog
+from src.scheduler import scraper_health
 from src.core.telegram_format import header as tg_header, note as tg_note, section as tg_section
 from src.analysis.manual_market_events import active_event_risk_by_ticker
 from src.analysis.corporate_actions import (
@@ -2557,6 +2559,52 @@ class IntradayManager:
         access_block_until: float = 0.0
         consecutive_failures: int = 0
         account_scraper: CocosCapitalScraper | None = None
+        # Circuit breaker: sin esto, una falla de parseo reintentaba cada ~6 s (incidente 04/12/2026).
+        breaker = scraper_health.ScraperBreaker()
+        portfolio_backoff_until: float = 0.0
+
+        def mark_portfolio_ok() -> None:
+            nonlocal portfolio_backoff_until
+            portfolio_backoff_until = 0.0
+            prev_sig, prev_count, prev_since = breaker.signature, breaker.count, breaker.since
+            if breaker.record_success():
+                text = scraper_health.render_recovered_alert(prev_sig, prev_count, prev_since)
+                scraper_health.append_incident_event(
+                    {"event": "recovered", "signature": prev_sig, "failures": prev_count,
+                     "at": datetime.now(tz=UTC).isoformat()}
+                )
+                try:
+                    self.notifier.send_raw(text)
+                except Exception as exc:
+                    logger.warning("No se pudo avisar recuperacion de Cocos: %s", exc)
+            scraper_health.write_health(breaker.state())
+
+        def mark_portfolio_failure(exc: BaseException, *, min_backoff_s: int = 0) -> None:
+            nonlocal portfolio_backoff_until
+            signature = scraper_health.classify_failure(exc)
+            decision = breaker.record_failure(
+                signature,
+                f"{type(exc).__name__}: {exc}",
+                forensics=getattr(exc, "forensics_dir", None),
+            )
+            wait_s = max(decision.retry_after_s, min_backoff_s)
+            portfolio_backoff_until = time.monotonic() + wait_s
+            next_retry_wall = time.time() + wait_s
+            scraper_health.write_health(breaker.state(next_retry_at=next_retry_wall))
+            logger.warning(
+                "Scraper loop: falla %s #%d; proximo intento de portfolio en %ss",
+                signature,
+                decision.count,
+                wait_s,
+            )
+            if decision.opened:
+                scraper_health.append_incident_event(
+                    {**breaker.state(next_retry_at=next_retry_wall), "event": "opened"}
+                )
+                try:
+                    self.notifier.send_raw(scraper_health.render_open_alert(decision, breaker))
+                except Exception as notify_exc:
+                    logger.warning("No se pudo avisar incidente de Cocos: %s", notify_exc)
 
         async def close_account_scraper() -> None:
             nonlocal account_scraper
@@ -2658,7 +2706,10 @@ class IntradayManager:
                 )
                 should_refresh_portfolio = (
                     refresh_request is not None
-                    or (now_ts - last_portfolio_ts) >= portfolio_interval
+                    or (
+                        (now_ts - last_portfolio_ts) >= portfolio_interval
+                        and now_ts >= portfolio_backoff_until
+                    )
                 )
                 should_refresh_fills = (
                     COCOS_SYNC_FILLS
@@ -2677,6 +2728,7 @@ class IntradayManager:
 
                 db = PortfolioDatabase(self.cfg.database.url)
                 refresh_result: dict | None = None
+                portfolio_refreshed = False  # la falla de movimientos no debe abrir incidente de cartera
                 try:
                     async with lock:
                         lock_reason = (
@@ -2713,6 +2765,7 @@ class IntradayManager:
                             await _cache_snapshot(snapshot)
                             last_portfolio_ts = time.monotonic()
                             portfolio_refreshed = True
+                            mark_portfolio_ok()
                             logger.info(
                                 "Scraper loop: portfolio guardado · %d posiciones · conf %.2f",
                                 len(snapshot.positions),
@@ -2758,6 +2811,7 @@ class IntradayManager:
                                     await _cache_snapshot(snapshot)
                                     last_portfolio_ts = time.monotonic()
                                     portfolio_refreshed = True
+                                    mark_portfolio_ok()
                                     logger.info(
                                         "Scraper loop: portfolio refrescado por %d movimiento(s) nuevo(s)",
                                         len(new_movements),
@@ -2846,6 +2900,8 @@ class IntradayManager:
                         e,
                         exc_info=True,
                     )
+                    if should_refresh_portfolio and not portfolio_refreshed:
+                        mark_portfolio_failure(e, min_backoff_s=COCOS_ACCESS_BLOCK_COOLDOWN_SECONDS)
                     refresh_result = {"ok": False, "error": "cocos_access_blocked"}
                 except CocosAuthenticationError as e:
                     await close_account_scraper()
@@ -2857,6 +2913,8 @@ class IntradayManager:
                         e,
                         exc_info=True,
                     )
+                    if should_refresh_portfolio and not portfolio_refreshed:
+                        mark_portfolio_failure(e, min_backoff_s=COCOS_AUTH_FAILURE_COOLDOWN_SECONDS)
                     refresh_result = {"ok": False, "error": "cocos_authentication_failed"}
                 except Exception as e:
                     consecutive_failures += 1
@@ -2864,15 +2922,20 @@ class IntradayManager:
                         await close_account_scraper()
                         consecutive_failures = 0
                     logger.warning(
-                        "Scraper loop error (reintentara con la misma sesion; "
-                        "recicla tras 3 fallos): %s",
+                        "Scraper loop error (reintentara con backoff; "
+                        "recicla sesion tras 3 fallos): %s",
                         e,
                         exc_info=True,
                     )
+                    if should_refresh_portfolio and not portfolio_refreshed:
+                        mark_portfolio_failure(e)
                     refresh_result = {
                         "ok": False,
                         "error": "portfolio_refresh_failed",
                         "detail": str(e),
+                        "cause": (
+                            scraper_health.describe(breaker.signature) if breaker.signature else None
+                        ),
                     }
                 finally:
                     await _redis_delete(SCRAPER_LOCK_KEY)
@@ -4153,10 +4216,13 @@ def _build_watchdog() -> Watchdog:
         notify=notify,
         now=_now_art,
         is_business_day=_is_business_day,
+        upstream_down=scraper_health.portfolio_down_reason,
+        on_event=scraper_health.append_incident_event,
     )
 
 
 def start_scheduler() -> None:
+    attach_log_file()  # LOG_FILE (compose): copia del log en logs/scheduler/
     try:
         asyncio.run(_scheduler_main())
     except KeyboardInterrupt:

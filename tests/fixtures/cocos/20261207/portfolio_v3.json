@@ -1,0 +1,791 @@
+{
+ "_source": "esquema de api.cocos.capital/api/v3/portfolio al 07/12/2026; tickers, cantidades y montos inventados",
+ "data": [
+  {
+   "domain": "BROKER",
+   "instrumentId": 1000,
+   "instrumentCode": "KO",
+   "instrumentType": "CEDEARS",
+   "ticker": "KO",
+   "name": "Coca-Cola",
+   "isTradable": true,
+   "quantity": 10,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 20000,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 200000,
+     "ppc": 19500.25
+    },
+    "usd": {
+     "lastPrice": 13.333333333333334,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 133.33333333333334,
+     "ppc": 13.000166666666667
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 10,
+     "holdingValue": {
+      "ars": 200000,
+      "usd": 133.33333333333334
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 10,
+     "holdingValue": {
+      "ars": 200000,
+      "usd": 133.33333333333334
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 10,
+     "holdingValue": {
+      "ars": 200000,
+      "usd": 133.33333333333334
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.10395280542634,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.10378506412121
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1001,
+   "instrumentCode": "PEP",
+   "instrumentType": "CEDEARS",
+   "ticker": "PEP",
+   "name": "PepsiCo",
+   "isTradable": true,
+   "quantity": 4,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 15250,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 61000,
+     "ppc": 15000.5
+    },
+    "usd": {
+     "lastPrice": 10.166666666666666,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 40.666666666666664,
+     "ppc": 10.000333333333334
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 4,
+     "holdingValue": {
+      "ars": 61000,
+      "usd": 40.666666666666664
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 4,
+     "holdingValue": {
+      "ars": 61000,
+      "usd": 40.666666666666664
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 4,
+     "holdingValue": {
+      "ars": 61000,
+      "usd": 40.666666666666664
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.03170560565503,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.03165444455697
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1002,
+   "instrumentCode": "JNJ",
+   "instrumentType": "CEDEARS",
+   "ticker": "JNJ",
+   "name": "Johnson & Johnson",
+   "isTradable": true,
+   "quantity": 25,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 8100,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 202500,
+     "ppc": 8000.123456789
+    },
+    "usd": {
+     "lastPrice": 5.4,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 135,
+     "ppc": 5.333415637859333
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 25,
+     "holdingValue": {
+      "ars": 202500,
+      "usd": 135
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 25,
+     "holdingValue": {
+      "ars": 202500,
+      "usd": 135
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 25,
+     "holdingValue": {
+      "ars": 202500,
+      "usd": 135
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.10525221549417,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.10508237742273
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1003,
+   "instrumentCode": "PG",
+   "instrumentType": "CEDEARS",
+   "ticker": "PG",
+   "name": "Procter & Gamble",
+   "isTradable": true,
+   "quantity": 7,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 12000,
+     "dailyVariationPct": 0.01,
+     "holdingValue": 84000,
+     "ppc": 12100.75
+    },
+    "usd": {
+     "lastPrice": 8,
+     "dailyVariationPct": 0.01,
+     "holdingValue": 56,
+     "ppc": 8.067166666666667
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 7,
+     "holdingValue": {
+      "ars": 84000,
+      "usd": 56
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 7,
+     "holdingValue": {
+      "ars": 84000,
+      "usd": 56
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 7,
+     "holdingValue": {
+      "ars": 84000,
+      "usd": 56
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.04366017827906,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.04358972693091
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1004,
+   "instrumentCode": "WMT",
+   "instrumentType": "CEDEARS",
+   "ticker": "WMT",
+   "name": "Walmart",
+   "isTradable": true,
+   "quantity": 6,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 31000,
+     "dailyVariationPct": 0.02,
+     "holdingValue": 186000,
+     "ppc": 30000.0
+    },
+    "usd": {
+     "lastPrice": 20.666666666666668,
+     "dailyVariationPct": 0.02,
+     "holdingValue": 124,
+     "ppc": 20.0
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 6,
+     "holdingValue": {
+      "ars": 186000,
+      "usd": 124
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 6,
+     "holdingValue": {
+      "ars": 186000,
+      "usd": 124
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 6,
+     "holdingValue": {
+      "ars": 186000,
+      "usd": 124
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.09667610904649,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.09652010963273
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1005,
+   "instrumentCode": "MCD",
+   "instrumentType": "CEDEARS",
+   "ticker": "MCD",
+   "name": "McDonald's",
+   "isTradable": true,
+   "quantity": 30,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 4127.5,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 123825,
+     "ppc": 4300.03825
+    },
+    "usd": {
+     "lastPrice": 2.7516666666666665,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 82.55,
+     "ppc": 2.8666921666666663
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 30,
+     "holdingValue": {
+      "ars": 123825,
+      "usd": 82.55
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 30,
+     "holdingValue": {
+      "ars": 123825,
+      "usd": 82.55
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 30,
+     "holdingValue": {
+      "ars": 123825,
+      "usd": 82.55
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.06435978065958,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.06425592782405
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1006,
+   "instrumentCode": "XOM",
+   "instrumentType": "CEDEARS",
+   "ticker": "XOM",
+   "name": "Exxon Mobil",
+   "isTradable": true,
+   "quantity": 60,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 2300,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 138000,
+     "ppc": 2250.04985
+    },
+    "usd": {
+     "lastPrice": 1.5333333333333334,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 92,
+     "ppc": 1.5000332333333333
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 60,
+     "holdingValue": {
+      "ars": 138000,
+      "usd": 92
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 60,
+     "holdingValue": {
+      "ars": 138000,
+      "usd": 92
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 60,
+     "holdingValue": {
+      "ars": 138000,
+      "usd": 92
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.07172743574417,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.07161169424364
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1007,
+   "instrumentCode": "CVX",
+   "instrumentType": "CEDEARS",
+   "ticker": "CVX",
+   "name": "Chevron",
+   "isTradable": true,
+   "quantity": 200,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 1105,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 221000,
+     "ppc": 1000.220619632353
+    },
+    "usd": {
+     "lastPrice": 0.7366666666666667,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 147.33333333333334,
+     "ppc": 0.6668137464215687
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 200,
+     "holdingValue": {
+      "ars": 221000,
+      "usd": 147.33333333333334
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 200,
+     "holdingValue": {
+      "ars": 221000,
+      "usd": 147.33333333333334
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 200,
+     "holdingValue": {
+      "ars": 221000,
+      "usd": 147.33333333333334
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.1148678499961,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.11468249585394
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1008,
+   "instrumentCode": "TGSU2",
+   "instrumentType": "ACCIONES",
+   "ticker": "TGSU2",
+   "name": "Transportadora de Gas del Sur",
+   "isTradable": true,
+   "quantity": 50,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 5152.5,
+     "dailyVariationPct": 0.01,
+     "holdingValue": 257625,
+     "ppc": 5000.337212905
+    },
+    "usd": {
+     "lastPrice": 3.435,
+     "dailyVariationPct": 0.01,
+     "holdingValue": 171.75,
+     "ppc": 3.333558141936667
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 50,
+     "holdingValue": {
+      "ars": 257625,
+      "usd": 171.75
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 50,
+     "holdingValue": {
+      "ars": 257625,
+      "usd": 171.75
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 50,
+     "holdingValue": {
+      "ars": 257625,
+      "usd": 171.75
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.1339042074898,
+   "compositionGroup": "ACCIONES",
+   "compositionWeight": 0.13368813572114
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1009,
+   "instrumentCode": "DIS",
+   "instrumentType": "CEDEARS",
+   "ticker": "DIS",
+   "name": "Walt Disney",
+   "isTradable": true,
+   "quantity": 3,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 50000,
+     "dailyVariationPct": 0.02,
+     "holdingValue": 150000,
+     "ppc": 51000.822249998
+    },
+    "usd": {
+     "lastPrice": 33.333333333333336,
+     "dailyVariationPct": 0.02,
+     "holdingValue": 100,
+     "ppc": 34.00054816666533
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 3,
+     "holdingValue": {
+      "ars": 150000,
+      "usd": 100
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 3,
+     "holdingValue": {
+      "ars": 150000,
+      "usd": 100
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 3,
+     "holdingValue": {
+      "ars": 150000,
+      "usd": 100
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.07796460406975,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.07783879809091
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1010,
+   "instrumentCode": "IBM",
+   "instrumentType": "CEDEARS",
+   "ticker": "IBM",
+   "name": "IBM",
+   "isTradable": true,
+   "quantity": 40,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 7500,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 300000,
+     "ppc": 7400.242624995624
+    },
+    "usd": {
+     "lastPrice": 5,
+     "dailyVariationPct": -0.02,
+     "holdingValue": 200,
+     "ppc": 4.933495083330416
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 40,
+     "holdingValue": {
+      "ars": 300000,
+      "usd": 200
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 40,
+     "holdingValue": {
+      "ars": 300000,
+      "usd": 200
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 40,
+     "holdingValue": {
+      "ars": 300000,
+      "usd": 200
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": 0.1559292081395,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.15567759618182
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1011,
+   "instrumentCode": "T",
+   "instrumentType": "CEDEARS",
+   "ticker": "T",
+   "name": "AT&T",
+   "isTradable": true,
+   "quantity": 0,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 9000,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 0,
+     "ppc": null
+    },
+    "usd": {
+     "lastPrice": 6,
+     "dailyVariationPct": -0.01,
+     "holdingValue": 0,
+     "ppc": null
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": null,
+   "compositionGroup": "CEDEARS",
+   "compositionWeight": 0.0
+  },
+  {
+   "domain": "BROKER",
+   "instrumentId": 1012,
+   "instrumentCode": "GD30",
+   "instrumentType": "BONOS_PUBLICOS",
+   "ticker": "GD30",
+   "name": "Bono Global 2030",
+   "isTradable": true,
+   "quantity": 0,
+   "currencyId": "ARS",
+   "current": {
+    "ars": {
+     "lastPrice": 80000,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 0,
+     "ppc": null
+    },
+    "usd": {
+     "lastPrice": 53.333333333333336,
+     "dailyVariationPct": 0.0,
+     "holdingValue": 0,
+     "ppc": null
+    }
+   },
+   "settlements": [
+    {
+     "period": "CI",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    },
+    {
+     "period": "24hs",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    },
+    {
+     "period": "INF",
+     "quantity": 0,
+     "holdingValue": {
+      "ars": 0,
+      "usd": 0
+     }
+    }
+   ],
+   "toBeSettled": 0,
+   "allocation": null,
+   "compositionGroup": "BONOS_PUBLICOS",
+   "compositionWeight": 0.0
+  }
+ ],
+ "cash": [
+  {
+   "ticker": "ARS",
+   "settlements": [
+    {
+     "period": "CI",
+     "amount": 1234.56,
+     "quantity": 1234.56
+    },
+    {
+     "period": "24hs",
+     "amount": 1234.56,
+     "quantity": 1234.56
+    },
+    {
+     "period": "INF",
+     "amount": 1234.56,
+     "quantity": 1234.56
+    }
+   ],
+   "logo": "ars.jpg",
+   "toBeSettled": 0,
+   "compositionWeight": 0.00064064444381
+  },
+  {
+   "ticker": "USD",
+   "settlements": [
+    {
+     "period": "CI",
+     "amount": 1.25,
+     "quantity": 1.25
+    },
+    {
+     "period": "24hs",
+     "amount": 1.25,
+     "quantity": 1.25
+    },
+    {
+     "period": "INF",
+     "amount": 1.25,
+     "quantity": 1.25
+    }
+   ],
+   "logo": "usd.jpg",
+   "toBeSettled": 0,
+   "compositionWeight": 0.00097298497614
+  },
+  {
+   "ticker": "EXT",
+   "settlements": [
+    {
+     "period": "CI",
+     "amount": 0,
+     "quantity": 0
+    },
+    {
+     "period": "24hs",
+     "amount": 0,
+     "quantity": 0
+    },
+    {
+     "period": "INF",
+     "amount": 0,
+     "quantity": 0
+    }
+   ],
+   "logo": "usd.jpg",
+   "toBeSettled": 0,
+   "compositionWeight": 0.0
+  }
+ ]
+}

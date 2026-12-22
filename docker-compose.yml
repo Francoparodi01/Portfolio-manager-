@@ -36,6 +36,7 @@ services:
     command: ["python", "-m", "src.scheduler.runner"]
     environment:
       TZ: America/Argentina/Buenos_Aires
+      LOG_FILE: /app/logs/scheduler/scheduler.log
     deploy:
       resources:
         limits:
