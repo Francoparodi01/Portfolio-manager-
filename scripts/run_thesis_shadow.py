@@ -22,6 +22,7 @@ from src.analysis.thesis_shadow import (
     ShadowContext,
     ShadowThesis,
     build_shadow_thesis,
+    is_stale_forecast,
     mature_forecast,
     partition_fresh_theses,
     render_shadow_report,
@@ -45,6 +46,17 @@ from src.core.logger import get_logger
 logger = get_logger(__name__)
 HISTORY_LIMIT = 180
 OUTCOME_HISTORY_LIMIT = 500
+
+
+def stale_notice(theses: list[ShadowThesis], *, now: datetime | None = None) -> str:
+    """Aviso para /shadow cuando la última corrida guardada ya es vieja; vacío si está al día."""
+    latest = max((item.as_of_ts for item in theses), default=None)
+    if latest is None or not is_stale_forecast(latest, now=now):
+        return ""
+    return (
+        f"⏸ <b>Shadow en pausa</b>: el último pronóstico es del {latest:%d/%m/%Y}. "
+        "No describe el mercado de hoy.\n\n"
+    )
 
 
 def _owner_chat_id(cfg, explicit: int | None) -> int:
@@ -341,12 +353,14 @@ async def main(args: argparse.Namespace) -> int:
             metrics = await store.evaluation_metrics(owner_chat_id=owner_chat_id)
             if args.tickers:
                 ticker = str(args.tickers[0]).upper()
+                filtered = [item for item in theses if item.ticker.upper() == ticker]
                 if args.telegram_format:
+                    print(stale_notice(filtered), end="")
                     print(render_shadow_ticker_telegram_report(theses, ticker, metrics=metrics))
                 else:
-                    filtered = [item for item in theses if item.ticker.upper() == ticker]
                     print(render_shadow_report(filtered, metrics=metrics))
             elif args.telegram_format:
+                print(stale_notice(theses), end="")
                 print(render_shadow_telegram_report(theses, metrics=metrics))
             else:
                 print(render_shadow_report(theses, metrics=metrics))

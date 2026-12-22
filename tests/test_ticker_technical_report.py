@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 
 from src.analysis.ticker_technical_report import (
+    CHART_VISIBLE_CANDLES,
+    DEFAULT_CANDLE_LIMIT,
     TickerDecisionContext,
     TickerPositionContext,
     TickerTechnicalReport,
@@ -374,7 +376,7 @@ def test_normalize_ticker_rejects_empty_input():
         raise AssertionError("expected ValueError")
 
 
-def _chart_report(rows=320):
+def _chart_report(rows=DEFAULT_CANDLE_LIMIT):
     x = np.arange(rows)
     close = 10000 + x * 4 + 600 * np.sin(x / 15)
     frame = pd.DataFrame({
@@ -401,22 +403,22 @@ def test_renderers_crop_after_indicator_calculation_without_changing_report(monk
     price, momentum = figures
     price_axis = price.axes[0]
     sma200 = next(line for line in price_axis.lines if line.get_label() == "SMA200")
-    expected_sma = report.frame.Close.rolling(200).mean().tail(120)
+    expected_sma = report.frame.Close.rolling(200).mean().tail(CHART_VISIBLE_CANDLES)
     np.testing.assert_allclose(sma200.get_ydata(), expected_sma)
-    assert len(sma200.get_ydata()) == 120
+    assert len(sma200.get_ydata()) == CHART_VISIBLE_CANDLES
     assert np.isfinite(sma200.get_ydata()).all()
 
     close = report.frame.Close
     expected_macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
     expected_signal = expected_macd.ewm(span=9, adjust=False).mean()
     actual_macd = next(line for line in momentum.axes[1].lines if line.get_label().startswith("MACD "))
-    np.testing.assert_allclose(actual_macd.get_ydata(), expected_macd.tail(120))
-    np.testing.assert_allclose([bar.get_height() for bar in momentum.axes[1].patches], (expected_macd - expected_signal).tail(120))
+    np.testing.assert_allclose(actual_macd.get_ydata(), expected_macd.tail(CHART_VISIBLE_CANDLES))
+    np.testing.assert_allclose([bar.get_height() for bar in momentum.axes[1].patches], (expected_macd - expected_signal).tail(CHART_VISIBLE_CANDLES))
     delta = close.diff()
     gain = delta.clip(lower=0).rolling(14).mean()
     loss = (-delta.clip(upper=0)).rolling(14).mean()
     expected_rsi = 100 - 100 / (1 + gain / (loss + 1e-9))
-    np.testing.assert_allclose(momentum.axes[0].lines[0].get_ydata(), expected_rsi.tail(120))
+    np.testing.assert_allclose(momentum.axes[0].lines[0].get_ydata(), expected_rsi.tail(CHART_VISIBLE_CANDLES))
     assert price_axis.get_xlim() == momentum.axes[1].get_xlim()
     np.testing.assert_array_equal(price_axis.get_xticks(), momentum.axes[1].get_xticks())
     assert price.axes[2].get_xticklabels()[-1].get_text() == report.frame.index[-1].strftime("%d/%m/%y")
@@ -457,3 +459,8 @@ def test_chart_metadata_distinguishes_full_history_sources_and_unknown_identity(
     assert _chart_identity_label(report) == "DEMO · USD · Diario"
     assert "yfinance" in _chart_source_label(report)
     assert "oficial" not in _chart_source_label(report)
+
+
+def test_ticker_window_covers_two_years_with_full_sma200():
+    assert CHART_VISIBLE_CANDLES >= 504
+    assert DEFAULT_CANDLE_LIMIT >= CHART_VISIBLE_CANDLES + 200

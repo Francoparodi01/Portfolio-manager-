@@ -65,7 +65,7 @@ Opcionales/relevantes:
   bajo demanda entre Telegram y la sesion persistente del scheduler.
 - `SENTIMENT_PIPELINE_ENABLED`, `SENTIMENT_PIPELINE_INTERVAL_SECONDS`,
   `SENTIMENT_OLLAMA_MODEL`, `OLLAMA_URL`.
-- `THESIS_SHADOW_ENABLED`.
+- `THESIS_SHADOW_ENABLED` y `LEARNING_SHADOW_ENABLED`: en pausa (`false` por defecto) desde el 22/12/2026.
 - `ISSUER_EVENT_INGESTION_ENABLED`, `ISSUER_EVENT_INGESTION_INTERVAL_SECONDS`,
   `ISSUER_EVENT_INGESTION_STARTUP_DELAY_SECONDS`, `ISSUER_EVENT_INGESTION_SOURCES`,
   `ISSUER_EVENT_RECENT_EXIT_DAYS`, `UPCOMING_EVENTS_REFRESH_SOURCES`,
@@ -93,7 +93,7 @@ Definidos en `_scheduler_main()` de [src/scheduler/runner.py](../src/scheduler/r
 | `build_daily_candles` | 17:05 | Construye velas internas. |
 | `verify_daily_candles` | 17:10 | Verifica cobertura de velas. |
 | `daily_analysis` | 17:12 | Analisis diario formal. |
-| `thesis_shadow` | 17:18 | Shadow forecasts si `THESIS_SHADOW_ENABLED`. |
+| `thesis_shadow` | 17:18 | Shadow forecasts si `THESIS_SHADOW_ENABLED`. En pausa. |
 | `update_outcomes_daily` | 21:30 | Actualiza outcomes. |
 | `sentiment_pipeline` | intervalo | Sentiment si `SENTIMENT_PIPELINE_ENABLED`. |
 | `issuer_event_ingestion` | intervalo | Evidencia Yahoo/SEC/CNV/FMP/Finnhub si `ISSUER_EVENT_INGESTION_ENABLED`. |

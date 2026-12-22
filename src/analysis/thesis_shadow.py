@@ -130,6 +130,12 @@ class ShadowContext:
         }
 
 
+def is_stale_forecast(as_of_ts: datetime, *, now: datetime | None = None) -> bool:
+    """El pronóstico tiene más de MAX_AS_OF_LAG_DAYS días: no describe el presente."""
+    today = (now or datetime.now(timezone.utc)).date()
+    return (today - as_of_ts.date()).days > MAX_AS_OF_LAG_DAYS
+
+
 def partition_fresh_theses(
     theses: Sequence[ShadowThesis],
     *,

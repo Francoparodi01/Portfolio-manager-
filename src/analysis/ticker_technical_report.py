@@ -20,8 +20,10 @@ from src.collector.cocos_history import candles_to_frame
 
 
 MIN_TECHNICAL_CANDLES = 60
-DEFAULT_CANDLE_LIMIT = 260
-CHART_VISIBLE_CANDLES = 120
+# /ticker muestra 2 años (~504 ruedas); se cargan 216 ruedas extra (200 + margen) para que la
+# SMA200 esté completa desde el inicio de la ventana visible.
+CHART_VISIBLE_CANDLES = 504
+DEFAULT_CANDLE_LIMIT = CHART_VISIBLE_CANDLES + 216
 PRICE_LEVEL_LABEL_COLLISION_PCT = 0.15
 PRICE_LEVEL_LABEL_MIN_AXIS_GAP = 0.12
 PRICE_LEVEL_LABEL_MAX_AXIS_GAP = 0.16
@@ -151,7 +153,7 @@ async def build_ticker_technical_report_from_db(
         warnings.append(
             f"market_candles tiene {len(frame)} velas; se uso fallback externo."
         )
-        fallback = fetch_history(clean_ticker, period="1y")
+        fallback = fetch_history(clean_ticker, period="3y")
         if fallback is not None and len(fallback) >= MIN_TECHNICAL_CANDLES:
             frame = fallback
             data_source = "yfinance"
