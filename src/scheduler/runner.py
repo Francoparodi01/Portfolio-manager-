@@ -4172,6 +4172,8 @@ async def _scheduler_main() -> None:
     )
     scheduler.start()
     await start_intraday_loops()
+    from src.scheduler.movement_email import start_movement_email
+    movement_email_task = start_movement_email(get_config().database.url)  # None si está apagado
     logger.info(
         "Scheduler activo: sesion Cocos persistente; 10:31 apertura portfolio; mercado 10:40/12:00/16:40/17:02; 10:45 post-open; 16:15/16:45 preclose alerts; radar audit 16:50=%s; 17:05 candles; TradingView portfolio 17:06=%s; 17:10 verify; 17:12 analysis; 17:18 thesis shadow; TradingView full 18:00=%s; 21:30 outcomes; 21:40 learning shadow; sentiment context=%s; thesis shadow=%s; learning shadow=%s; issuer events=%s"
         % (
@@ -4201,6 +4203,8 @@ async def _scheduler_main() -> None:
 
     await stop_event.wait()
     heartbeat_task.cancel()
+    if movement_email_task is not None:
+        movement_email_task.cancel()
     await stop_intraday_loops()
     logger.info("Scheduler apagado limpiamente")
 
