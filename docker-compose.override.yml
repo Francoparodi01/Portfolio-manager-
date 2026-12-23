@@ -1,5 +1,15 @@
 services:
+  db:
+    # Preserve the PostgreSQL 17 image and volume already used by cocos_db.
+    image: postgres@sha256:1cf920798834365194f6dc85d57a860375eb7537e3f8e74045bbcb2a99e16038
+    volumes: !override
+      - postgres_data:/var/lib/postgresql/data
   telegram_bot:
     command: ["python", "scripts/telegram_bot_meta.py"]
     volumes:
       - ./outputs:/app/outputs
+
+volumes:
+  postgres_data:
+    name: cocos_copilot_local_postgres_data
+    external: true

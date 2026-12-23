@@ -22,6 +22,9 @@ docker compose build
 docker compose --profile localdb up -d db scheduler telegram_bot monitor_api
 ```
 
+En una PC nueva, el volumen externo de `docker-compose.override.yml` no existe: usar
+`docker compose -f docker-compose.yml --profile localdb up -d ...`, que crea la base desde `init.sql`.
+
 5. Revisar estado.
 
 ```powershell
@@ -41,7 +44,7 @@ docker compose up -d scheduler telegram_bot monitor_api
 
 | Servicio | Evidencia | Funcion |
 |---|---|---|
-| `db` | [docker-compose.yml](../docker-compose.yml) | TimescaleDB/Postgres local bajo perfil `localdb`. |
+| `db` | [docker-compose.yml](../docker-compose.yml) | Postgres local bajo perfil `localdb`. En la PC de producción, `docker-compose.override.yml` fija PostgreSQL 17 y el volumen `cocos_copilot_local_postgres_data`. |
 | `scheduler` | [src/scheduler/runner.py](../src/scheduler/runner.py) | Jobs y loops intradia. |
 | `telegram_bot` | [scripts/telegram_bot.py](../scripts/telegram_bot.py) | Interfaz Telegram. |
 | `monitor_api` | [src/monitor/api.py](../src/monitor/api.py) | API/dashboard read-only en `MONITOR_API_PORT`. |
