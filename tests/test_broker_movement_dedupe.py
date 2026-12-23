@@ -18,7 +18,7 @@ def _movement_row(
         "description": description,
         "execution_date": "2026-06-09",
         "has_ticket_pdf": has_ticket_pdf,
-        "id_account": 255066,
+        "id_account": 100001,
         "id_currency": "ARS",
         "id_instrument": 2129,
         "id_ticket": id_ticket,
@@ -44,7 +44,7 @@ def test_broker_fills_skip_synthetic_placeholder_when_real_ticket_is_present():
                 amount=215775,
             ),
             _movement_row(
-                id_ticket="132369915",
+                id_ticket="900000001",
                 has_ticket_pdf=True,
                 description="Compra",
                 quantity=4,
@@ -57,7 +57,7 @@ def test_broker_fills_skip_synthetic_placeholder_when_real_ticket_is_present():
     movements = broker_movements_from_cocos_payloads([payload])
     fills = broker_fills_from_movements(movements)
 
-    assert [fill.external_fill_id for fill in fills] == ["132369915"]
+    assert [fill.external_fill_id for fill in fills] == ["900000001"]
     assert fills[0].quantity == 4
     assert fills[0].gross_amount_ars == 287800
 
@@ -90,11 +90,11 @@ def test_broker_movements_parse_current_activity_payload():
                 "date": "2026-08-10",
                 "movements": [
                     {
-                        "amount": -71575.43,
+                        "amount": -90000.45,
                         "createdAt": "2026-08-10T21:22:27.489Z",
                         "currency": "ARS",
                         "executionDate": "2026-08-10",
-                        "idTicket": 140695362,
+                        "idTicket": 900000002,
                         "labelConcept": "Compraste",
                         "movementType": "BUY",
                         "price": None,
@@ -103,11 +103,11 @@ def test_broker_movements_parse_current_activity_payload():
                         "ticker": "YPFD",
                     },
                     {
-                        "amount": 65883.98,
+                        "amount": 80000.55,
                         "createdAt": "2026-08-10T21:10:35.527Z",
                         "currency": "ARS",
                         "executionDate": "2026-08-10",
-                        "idTicket": 140670943,
+                        "idTicket": 900000003,
                         "labelConcept": "Vendiste",
                         "movementType": "SELL",
                         "price": None,
@@ -127,13 +127,13 @@ def test_broker_movements_parse_current_activity_payload():
         ("YPFD", "BUY", 9),
         ("ASTS", "SELL", -9),
     ]
-    assert movements[0].amount == 71575.43
-    assert movements[1].amount == -65883.98
-    assert movements[0].price == 71575.43 / 9
+    assert movements[0].amount == 90000.45
+    assert movements[1].amount == -80000.55
+    assert movements[0].price == 90000.45 / 9
     assert movements[0].executed_at_precision == "date_only"
     assert movements[0].executed_at_source == "cocos_movements.executionDate"
     assert [(f.external_fill_id, f.ticker, f.side, f.quantity) for f in fills] == [
-        ("140695362", "YPFD", "BUY", 9),
-        ("140670943", "ASTS", "SELL", 9),
+        ("900000002", "YPFD", "BUY", 9),
+        ("900000003", "ASTS", "SELL", 9),
     ]
-    assert fills[0].gross_amount_ars == 71575.43
+    assert fills[0].gross_amount_ars == 90000.45
