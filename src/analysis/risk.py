@@ -1,5 +1,7 @@
 """src/analysis/risk.py — Risk engine: volatilidad, Kelly, sizing, drawdown"""
 from __future__ import annotations
+
+from .decision_policy import VIX_CAUTIOUS
 import logging
 from dataclasses import dataclass, field
 from typing import Optional
@@ -20,7 +22,7 @@ DD_WARN  = 0.10   # -10%: warning
 DD_STOP  = 0.20   # -20%: reducir todo
 
 # VIX adjustments
-VIX_HIGH    = 25
+VIX_HIGH    = VIX_CAUTIOUS
 VIX_EXTREME = 35
 
 @dataclass

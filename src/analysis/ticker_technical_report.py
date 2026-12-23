@@ -5,6 +5,8 @@ signal engine and renders a Telegram-safe report plus optional PNG charts.
 """
 from __future__ import annotations
 
+from .indicators import rsi_simple as _rsi
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import escape
@@ -948,7 +950,7 @@ def _macd_hist_values(close: Any) -> tuple[float | None, float | None]:
 
 def _rsi_value(close: Any, period: int = 14) -> float | None:
     try:
-        value = float(_rsi(close, period).dropna().iloc[-1])
+        value = float(_rsi(close, period).iloc[-1])
         return value if math.isfinite(value) else None
     except Exception:
         return None
@@ -1788,14 +1790,6 @@ def _draw_volume(
             fill=warn_color,
             font=font,
         )
-
-
-def _rsi(close: Any, period: int = 14) -> Any:
-    delta = close.diff()
-    gain = delta.clip(lower=0).rolling(period).mean()
-    loss = (-delta.clip(upper=0)).rolling(period).mean()
-    rs = gain / (loss + 1e-9)
-    return 100 - (100 / (1 + rs))
 
 
 def _draw_rsi(

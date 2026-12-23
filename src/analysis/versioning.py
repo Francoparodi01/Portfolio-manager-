@@ -10,7 +10,7 @@ from typing import Any
 OPTIMIZER_VERSION = "optimizer-v1-budget-safe"
 PLANNER_VERSION = "execution-planner-v3-e1-contract"
 SYNTHESIS_VERSION = "synthesis-v1-legacy-thresholds"
-RISK_POLICY_VERSION = "risk-policy-v1"
+RISK_POLICY_VERSION = "risk-policy-v2-vix25"
 CALIBRATION_VERSION = "calibrated-optimizer-v2-shadow-2"
 
 

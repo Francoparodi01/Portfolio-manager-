@@ -5,6 +5,8 @@ Ahora penaliza CASH_ARS automáticamente y alimenta el optimizer con datos reale
 """
 from __future__ import annotations
 
+from .decision_policy import VIX_CAUTIOUS
+
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -237,7 +239,7 @@ def score_macro_for_ticker(ticker: str, snap: MacroSnapshot) -> tuple[float, lis
 def get_macro_regime(snap: MacroSnapshot) -> dict:
     """Regimen global + alerta Argentina."""
     regime = {  # tu lógica original exacta
-        "market": "risk_off" if (snap.vix or 0) > 25 or (snap.sp500_trend or 0) < -0.2 else "neutral",
+        "market": "risk_off" if (snap.vix or 0) > VIX_CAUTIOUS or (snap.sp500_trend or 0) < -0.2 else "neutral",
         "oil": "bull" if (snap.wti or 0) > 80 else "neutral",
         "rates": "neutral",
         "dollar": "strengthening" if (snap.dxy_trend or 0) > 0.2 else "neutral"

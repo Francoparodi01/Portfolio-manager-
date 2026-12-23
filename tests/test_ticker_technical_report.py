@@ -417,7 +417,7 @@ def test_renderers_crop_after_indicator_calculation_without_changing_report(monk
     delta = close.diff()
     gain = delta.clip(lower=0).rolling(14).mean()
     loss = (-delta.clip(upper=0)).rolling(14).mean()
-    expected_rsi = 100 - 100 / (1 + gain / (loss + 1e-9))
+    expected_rsi = 100 - 100 / (1 + gain / loss.replace(0, float("nan")))
     np.testing.assert_allclose(momentum.axes[0].lines[0].get_ydata(), expected_rsi.tail(CHART_VISIBLE_CANDLES))
     assert price_axis.get_xlim() == momentum.axes[1].get_xlim()
     np.testing.assert_array_equal(price_axis.get_xticks(), momentum.axes[1].get_xticks())

@@ -13,6 +13,8 @@ ARQUITECTURA NUEVA: Risk engine en SERIE antes del optimizer.
 """
 from __future__ import annotations
 
+from .decision_policy import VIX_CAUTIOUS
+
 import logging
 import json
 from dataclasses import dataclass, field
@@ -41,7 +43,6 @@ INVERSE_ETF_W_MAX = 0.05
 HISTORY_PERIOD   = "1y"
 
 # Risk gate — umbrales para cambiar estado
-VIX_CAUTIOUS = 28    # antes era 25 para MIN_VARIANCE — ahora modifica comportamiento
 VIX_BLOCKED  = 38    # antes era 35 para RISK_PARITY — ahora bloquea
 DD_CAUTIOUS  = -0.12 # drawdown > 12%: modo cauteloso
 DD_BLOCKED   = -0.22 # drawdown > 22%: bloqueado
@@ -627,7 +628,7 @@ def _select_method(macro_regime: dict, vix: Optional[float],
     vix_val = vix or 20.0
     market = macro_regime.get("market", "neutral")
 
-    if gate_state == "CAUTIOUS" or vix_val > 25:
+    if gate_state == "CAUTIOUS" or vix_val > VIX_CAUTIOUS:
         return "MIN_VARIANCE", f"gate={gate_state}, VIX {vix_val:.0f} — minimizar volatilidad"
     if market in ("risk_off",):
         return "BLACK_LITTERMAN", f"risk_off + VIX {vix_val:.0f} — BL conservador (tau bajo)"
