@@ -21,6 +21,8 @@ Principios:
 """
 from __future__ import annotations
 
+from .indicators import rsi_simple as _rsi
+
 from src.analysis.contextual_contracts import frame_quality
 from html import escape
 import logging
@@ -174,13 +176,6 @@ def _sma(s: "pd.Series", w: int) -> "pd.Series":
 
 def _ema(s: "pd.Series", span: int) -> "pd.Series":
     return s.ewm(span=span, adjust=False).mean()
-
-def _rsi(s: "pd.Series", period: int = 14) -> "pd.Series":
-    delta = s.diff()
-    gain  = delta.clip(lower=0).rolling(period).mean()
-    loss  = (-delta.clip(upper=0)).rolling(period).mean()
-    rs    = gain / loss.replace(0, float("nan"))
-    return 100 - (100 / (1 + rs))
 
 def _macd(s: "pd.Series"):
     ema12 = _ema(s, 12); ema26 = _ema(s, 26)

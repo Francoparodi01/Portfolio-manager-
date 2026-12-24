@@ -709,7 +709,11 @@ def render_holdout_lines(holdout: Optional[HoldoutEvaluation]) -> list[str]:
         prefix = "<i>parcial, no evaluable</i> · " if holdout.status == IN_PROGRESS else ""
         lines.append(
             f"{prefix}exceso neto <b>{_fmt_pct(p.get('estimate'))}</b> {escape(fmt_interval(p, _fmt_pct))}"
-            f" · a 100 pb {_fmt_pct(s.get('estimate'))} {escape(fmt_interval(s, _fmt_pct))}"
+            f" · costo {escape(holdout.cost_label)}"
+        )
+        lines.append(
+            f"Con {escape(holdout.sensitivity_label)}: "
+            f"{_fmt_pct(s.get('estimate'))} {escape(fmt_interval(s, _fmt_pct))}"
         )
     if holdout.post_target_n:
         lines.append(f"<i>{holdout.post_target_n} decisiones posteriores a la meta: informativas, no cambian el veredicto.</i>")

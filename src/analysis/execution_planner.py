@@ -27,7 +27,7 @@ from __future__ import annotations
 from copy import deepcopy
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Optional
 
@@ -306,6 +306,8 @@ class ExecutionPlan:
 
     pending_buys: list[str] = field(default_factory=list)
     authority_shadow: dict = field(default_factory=dict)
+    # Lote v4 (candidato 6): el plan queda registrado pero no se opera.
+    not_operable_reason: Optional[str] = None
 
     @property
     def main_action(self) -> Optional[OrderIntent]:
@@ -326,6 +328,12 @@ class ExecutionPlan:
         return sum(o.amount_ars for o in self.buy_orders)
 
     def verdict(self) -> str:
+        if self.not_operable_reason:
+            return (
+                f"Plan no operable: {self.not_operable_reason}. "
+                "No operar hasta el próximo análisis con la cartera actualizada."
+            )
+
         if not self.feasible:
             return "Sin plan ejecutable — revisar restricciones del sistema."
 
@@ -1511,6 +1519,62 @@ def reconcile_funding(
         warnings=warnings,
         pending_buys=pending_buys,
     )
+
+
+PORTFOLIO_REFRESH_BLOCK_CODE = "BLOCKED_PORTFOLIO_REFRESH"
+
+
+def mark_plan_not_operable(
+    plan: Optional[ExecutionPlan], reason: str
+) -> Optional[ExecutionPlan]:
+    """Deja el plan registrado pero sin órdenes ejecutables (lote v4, candidato 6).
+
+    Se usa cuando la cartera no se pudo refrescar en rueda: posiciones y caja pueden
+    no ser las reales, así que ninguna orden sale como ejecutable. Las órdenes pasan a
+    BLOCKED con monto 0 y conservan lado y teórico, para que la auditoría vea qué
+    pedía el plan. La caja queda como estaba.
+    """
+    if plan is None:
+        return None
+    reason = " ".join(str(reason or "").split()) or "la cartera no se pudo refrescar"
+    plan.not_operable_reason = reason
+    executable = [*plan.sell_orders, *plan.buy_orders]
+    blocked_tickers = {str(o.ticker or "").upper() for o in executable}
+    for order in executable:
+        plan.blocked_orders.append(replace(
+            order,
+            action=DecisionType.BLOCKED,
+            amount_ars=0.0,
+            quantity_est=0.0,
+            planned_qty=None,
+            partial=False,
+            priority=9,
+            block_code=PORTFOLIO_REFRESH_BLOCK_CODE,
+            reason=(
+                f"Plan no operable ({reason}); pedía {order.action.value} "
+                f"por ${order.amount_ars:,.0f}"
+            ),
+        ))
+    for decision in plan.decisions:
+        if str(decision.ticker or "").upper() in blocked_tickers:
+            decision.action = DecisionType.BLOCKED
+            decision.block_code = PORTFOLIO_REFRESH_BLOCK_CODE
+            decision.reason_primary = "Plan no operable"
+            decision.reason_secondary = reason
+        decision.executable_target_weight = round(max(0.0, float(decision.current_weight or 0.0)), 4)
+    for evidence in (plan.authority_shadow or {}).values():
+        evidence["baseline_executable_buy_ars"] = 0.0
+        evidence["baseline_executable_sell_ars"] = 0.0
+    plan.sell_orders = []
+    plan.buy_orders = []
+    plan.gross_sell_ars = plan.fee_sell_ars = plan.net_sell_ars = 0.0
+    plan.gross_buy_ars = plan.fee_buy_ars = 0.0
+    plan.cash_after = plan.cash_before
+    plan.summary = f"Plan no operable: {reason}" + (
+        f" | {len(executable)} orden(es) bloqueada(s)" if executable else ""
+    )
+    plan.warnings.insert(0, f"Plan no operable: {reason}. Las órdenes quedan bloqueadas.")
+    return plan
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .decision_policy import VIX_CAUTIOUS
+
 from dataclasses import dataclass
 from typing import Optional
 
@@ -56,7 +58,7 @@ def compute_risk_levels(
     elif vix_value > 30:
         distance = CAUTIOUS_STOP_PCT
         stop_source = "VIX_DYNAMIC"
-    elif vix_value > 25:
+    elif vix_value > VIX_CAUTIOUS:
         distance = DEFAULT_STOP_PCT * 1.25
         stop_source = "VIX_DYNAMIC"
     elif is_defensive:

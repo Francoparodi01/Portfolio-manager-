@@ -20,6 +20,8 @@ Cambios respecto a v2.0:
 """
 from __future__ import annotations
 
+from .decision_policy import VIX_CAUTIOUS
+
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -1088,7 +1090,7 @@ def run_opportunity_analysis(
     vix        = getattr(macro_snap, "vix", None)
     gate_state = "NORMAL"
     if vix and vix > 38:   gate_state = "BLOCKED"
-    elif vix and vix > 28: gate_state = "CAUTIOUS"
+    elif vix and vix > VIX_CAUTIOUS: gate_state = "CAUTIOUS"
 
     best_portfolio_score = max(portfolio_scores.values()) if portfolio_scores else 0.0
 

@@ -16,7 +16,7 @@ from src.analysis.holdout_contract import (
     load_contract,
 )
 
-FROZEN = "2026-12-11T21:00:00+00:00"  # v4: after the contract registration
+FROZEN = "2026-12-24T21:00:00+00:00"  # any freeze after the contract registration
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def contract():
     return loaded
 
 
-def _cohort(n, n_dates, outcome, bench=0.0, decision="BUY", start="2026-12-14", seed=0):
+def _cohort(n, n_dates, outcome, bench=0.0, decision="BUY", start="2026-12-25", seed=0):
     rng = np.random.default_rng(seed)
     day0 = datetime.fromisoformat(start).replace(hour=15, tzinfo=timezone.utc)
     rows = []
@@ -43,8 +43,9 @@ def _cohort(n, n_dates, outcome, bench=0.0, decision="BUY", start="2026-12-14", 
 def test_contract_file_fixes_the_preregistered_parameters(contract):
     assert contract["primary"]["metric"] == "net_excess"
     assert contract["primary"]["horizon"] == "5d"
-    assert contract["primary"]["cost_bps"] == 75
-    assert contract["sensitivity"]["cost_bps"] == 100
+    assert contract["primary"]["cost_bps_per_order"] == 75
+    assert contract["sensitivity"]["cost_bps_per_order"] == 100
+    assert contract["primary"]["orders"] == contract["sensitivity"]["orders"] == {"BUY": 2, "SELL": 1}
     assert contract["decision_rule"]["min_n"] == 40
     assert contract["decision_rule"]["min_dates"] == 20
 
@@ -76,7 +77,7 @@ def test_negative_excess_is_rejected(contract):
 
 
 def test_noise_is_inconclusive(contract):
-    cohort = _cohort(45, 25, 0.0075)  # gross == primary cost: net excess around 0
+    cohort = _cohort(45, 25, 0.015)  # gross == primary cost: net excess around 0
     cohort["effective_outcome_5d"] += np.random.default_rng(1).normal(0, 0.03, len(cohort))
     result = evaluate_holdout(cohort, contract, frozen_since=FROZEN, freeze_ok=True)
     assert result.status == INCONCLUSIVE
@@ -114,7 +115,7 @@ def test_matured_without_benchmark_is_excluded_and_counted(contract):
 
 def test_sell_inverts_the_benchmark():
     rows = pd.DataFrame([{"decision": "SELL", "effective_outcome_5d": 0.01, "benchmark_return_5d": -0.02}])
-    assert _excess(rows, "5d", 0.0075).iloc[0] == pytest.approx(0.01 - 0.0075 - 0.02)
+    assert _excess(rows, "5d", {"cost_bps": 75}).iloc[0] == pytest.approx(0.01 - 0.0075 - 0.02)
 
 
 def test_render_lines_label_partials_and_are_valid_telegram_html(contract):

@@ -57,8 +57,8 @@ def test_weekly_analysis_delegates_to_fresh_full_analysis():
     assert "await _mark_operational_sync(owner_chat_id)" in sync
     assert 'await action_analysis_full(context, chat_id)' in action
     assert '_load_cached_report' not in action
-    assert "sync_operational_state(full=True, owner_chat_id=chat_id)" in full_action
-    assert "full_analysis_args(chat_id)" in full_action
+    assert "sync_operational_state_result(full=True, owner_chat_id=chat_id)" in full_action
+    assert "full_analysis_args(chat_id, portfolio_refresh_failed=refresh_error)" in full_action
     assert '_save_cached_report("analysis", chat_id, report)' in full_action
 
 

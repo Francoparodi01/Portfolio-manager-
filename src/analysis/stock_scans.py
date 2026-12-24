@@ -7,7 +7,7 @@ También lo usa /comparar.
 Indicadores (sobre OHLCV diario ajustado de yfinance, alineado a las ruedas de SPY):
 - SMA50, SMA200, pendiente de la SMA200 (cambio % en 20 ruedas), EMA200.
 - ATR14 (media simple del true range) y extensión = (precio − SMA50) / ATR14.
-- RSI14 de Wilder.
+- RSI14 de media simple (misma fórmula que el score).
 - Volumen relativo = volumen de la última rueda / promedio de las 20 anteriores.
 - Compresión = percentil del ancho de Bollinger(20, 2) de hoy dentro de sus
   últimas 126 ruedas (≤ 20 → comprimido).
@@ -22,6 +22,8 @@ Scanners (5 nombres por tipo):
 - acumulacion: porción del volumen de 10 ruedas hecha en ruedas de suba.
 """
 from __future__ import annotations
+
+from .indicators import rsi_simple
 
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -141,20 +143,6 @@ def _last(series: pd.Series) -> float | None:
     return None if pd.isna(v) else float(v)
 
 
-def _rsi_wilder(close: pd.Series, n: int = RSI_SESSIONS) -> float | None:
-    if len(close) <= n:
-        return None
-    delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
-    g, l = _last(gain), _last(loss)
-    if g is None or l is None:
-        return None
-    if l == 0:
-        return 100.0 if g > 0 else 50.0
-    return 100.0 - 100.0 / (1.0 + g / l)
-
-
 def compute_features(
     symbol: str,
     close: pd.Series,
@@ -218,7 +206,7 @@ def compute_features(
     return Features(
         symbol=symbol, as_of=as_of, close=price, sessions=n,
         sma50=sma50, sma200=sma200, sma200_slope=slope, ema200=ema200,
-        atr14=atr, ext_atr=ext, rsi14=_rsi_wilder(c), vol_ratio=vol_ratio,
+        atr14=atr, ext_atr=ext, rsi14=_last(rsi_simple(c, RSI_SESSIONS)), vol_ratio=vol_ratio,
         prior_high20=prior_high, up_volume_share=up_share, up_days=up_days, bb_width_pct=bb_pct,
     )
 

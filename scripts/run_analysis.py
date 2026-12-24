@@ -72,6 +72,7 @@ from src.analysis.execution_planner import (
     OrderIntent,
     OrderSide,
     MIN_TRADE_ARS,
+    mark_plan_not_operable,
 )
 from src.analysis.corporate_actions import (
     CorporateActionEffect,
@@ -283,6 +284,31 @@ def _portfolio_snapshot_stale_reason(
         )
 
     return None
+
+
+def _portfolio_refresh_block_reason(
+    portfolio_refresh_failed: str | None,
+    now: datetime | None = None,
+) -> str | None:
+    """Lote v4 (candidato 6): refresh de cartera fallido en rueda → plan no operable.
+
+    Fuera de rueda los precios no cambian y el plan no se ejecuta, así que no aplica."""
+    detail = " ".join(str(portfolio_refresh_failed or "").split())[:200]
+    if not detail:
+        return None
+    current = now or datetime.now(ART_TZ)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=ART_TZ)
+    if not is_regular_market_session(current.astimezone(ART_TZ)):
+        return None
+    return f"la cartera no se pudo refrescar antes del análisis ({detail})"
+
+
+def _render_not_operable_plan(plan) -> list[str]:
+    reason = getattr(plan, "not_operable_reason", None)
+    if not reason:
+        return []
+    return [f"⛔ <b>Plan no operable</b>: {escape(str(reason))}. No operar con este plan."]
 
 
 def _render_manual_event_position_exposure(
@@ -1058,6 +1084,57 @@ def _portfolio_snapshot_id_from_snapshot(portfolio_snapshot: dict | None) -> str
     return str(value).strip() if value else None
 
 
+def _finite_or_none(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value if isinstance(value, str) else None
+    return number if np.isfinite(number) else None
+
+
+def plan_macro_payload(macro_snap, macro_regime, execution_plan, rebalance_report=None) -> dict:
+    """Macro, régimen y gate con los que producción armó el plan (execution_plan_macro).
+
+    Se guarda en la misma transacción que el plan formal, así que nunca lanza: si algo no
+    se puede serializar queda como texto, para no impedir que se guarde el plan."""
+    def plain(value):
+        if hasattr(value, "isoformat"):
+            return value.isoformat()
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(v) for v in value]
+        if isinstance(value, (bool, str)) or value is None:
+            return value
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return str(value)
+        return number if np.isfinite(number) else None
+
+    try:
+        if hasattr(macro_snap, "to_dict"):
+            snapshot = macro_snap.to_dict()
+        elif isinstance(macro_snap, dict):
+            snapshot = macro_snap
+        else:
+            snapshot = dict(getattr(macro_snap, "__dict__", {}) or {})
+        regime = macro_regime if isinstance(macro_regime, dict) else {"value": str(macro_regime)}
+        optimization = getattr(rebalance_report, "optimization", None)
+        return plain({
+            "macro_snapshot": snapshot,
+            "macro_regime": regime,
+            "plan_gate": str(getattr(execution_plan, "gate", "UNKNOWN") or "UNKNOWN"),
+            "plan_not_operable_reason": getattr(execution_plan, "not_operable_reason", None),
+            "risk_gate_state": getattr(rebalance_report, "risk_gate_state", None),
+            "risk_gate_reason": getattr(rebalance_report, "risk_gate_reason", None),
+            "optimizer_method": getattr(optimization, "method", None),
+            "optimizer_engine": getattr(optimization, "actual_engine", None),
+        })
+    except Exception as exc:  # nunca frena la persistencia del plan
+        return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 async def _save_execution_plan_events(
     *,
     cfg,
@@ -1077,6 +1154,7 @@ async def _save_execution_plan_events(
     corporate_action_flags: list[PriceQualityFlag] | None = None,
     upcoming_earnings_events: list[UpcomingEarningsEvent] | None = None,
     qeef_bundle=None,
+    rebalance_report=None,
 ) -> list[int]:
     """
     Guarda el ExecutionPlan, sus OrderIntent y eventos compatibles en decision_log.
@@ -1491,6 +1569,20 @@ async def _save_execution_plan_events(
         if inserted != "INSERT 0 1":
             raise RuntimeError("formal execution_plan insert did not persist one row")
 
+    async def _persist_plan_macro(conn) -> None:
+        # Mismo transaction que el plan: si el plan no se guarda, esto tampoco.
+        await conn.execute(
+            """
+            INSERT INTO execution_plan_macro (execution_plan_id, run_id, created_at, payload)
+            VALUES ($1::uuid, $2::uuid, $3, $4::jsonb)
+            """,
+            str(execution_plan_id),
+            run_id_to_db(run_id),
+            plan_created_at,
+            _json.dumps(plan_macro_payload(macro_snap, macro_regime, execution_plan, rebalance_report),
+                        default=str, allow_nan=False),
+        )
+
     async def _persist_hold_observations(conn) -> int:
         layers_by_ticker: dict[str, dict] = {}
         price_by_ticker = dict(position_price_by_ticker)
@@ -1626,6 +1718,7 @@ async def _save_execution_plan_events(
         # the whole bundle, including auxiliary evidence and HOLD observations.
         async with conn.transaction():
             await _persist_execution_plan(conn)
+            await _persist_plan_macro(conn)
             hold_saved = await _persist_hold_observations(conn)
             sequence_no = 0
             for order in (getattr(execution_plan, "sell_orders", []) or []):
@@ -2467,6 +2560,7 @@ def _render_compact_report(
     context_lines = _render_analysis_data_context(portfolio_snapshot, latest_broker_movement)
     if context_lines:
         lines.extend(context_lines)
+    lines.extend(_render_not_operable_plan(plan))
     event_lines = render_manual_market_events_html(
         manual_market_events or [],
         compact=True,
@@ -2694,6 +2788,7 @@ def render_report(
         f"Cash libre: <b>{_money_ars(cash_ars)}</b>"
     )
     h.extend(_render_analysis_data_context(portfolio_snapshot, latest_broker_movement))
+    h.extend(_render_not_operable_plan(plan))
     h.append("")
     h.extend(_render_cash_currency_block(total_ars, cash_ars, positions, macro_snap))
     event_lines = render_manual_market_events_html(manual_market_events or [])
@@ -3697,6 +3792,7 @@ async def main(
     agent_json:       bool = False,
     analysis_run_id_override: str | None = None,
     allow_off_market_formal_plan_for_audit: bool = False,
+    portfolio_refresh_failed: str | None = None,
 ):
     if agent_json and not (no_persist and no_telegram and no_llm):
         raise ValueError("--agent-json requires --no-persist --no-telegram --no-llm")
@@ -4357,6 +4453,10 @@ async def main(
         positions=positions,
         cash_ars=cash_ars,
     )
+    refresh_block_reason = _portfolio_refresh_block_reason(portfolio_refresh_failed)
+    if refresh_block_reason and execution_plan is not None:
+        logger.error("Plan no operable: %s", refresh_block_reason)
+        execution_plan = mark_plan_not_operable(execution_plan, refresh_block_reason)
 
     if no_persist:
         logger.info("Paso 9.5: omitido por --no-persist; no se guarda decision_log")
@@ -4383,6 +4483,7 @@ async def main(
                 corporate_action_effects=corporate_action_effects,
                 corporate_action_flags=corporate_action_flags,
                 upcoming_earnings_events=upcoming_earnings_events,
+                rebalance_report=rebalance_report,
             )
             logger.info(f"Eventos ExecutionPlan guardados en DB: ids={saved}")
         except Exception as e:
@@ -4497,6 +4598,12 @@ if __name__ == "__main__":
     )
     p.add_argument("--owner-chat-id", type=int, default=None)
     p.add_argument(
+        "--portfolio-refresh-failed",
+        default=None,
+        metavar="MOTIVO",
+        help="El refresh de cartera previo falló: en rueda el plan queda registrado como no operable",
+    )
+    p.add_argument(
         "--run-intent",
         choices=["formal_plan", "exploratory"],
         default="formal_plan",
@@ -4516,4 +4623,5 @@ if __name__ == "__main__":
         owner_chat_id    = args.owner_chat_id,
         run_intent       = args.run_intent,
         agent_json       = args.agent_json,
+        portfolio_refresh_failed = args.portfolio_refresh_failed,
     ))

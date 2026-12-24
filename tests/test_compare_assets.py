@@ -58,7 +58,7 @@ def test_rows_side_by_side_match_modules():
     assert rows["Pend. SMA200"] == ("sí", "no")
     assert rows["Precio>SMA50"] == ("sí", "no")
     assert rows["Extensión ATR"][0].startswith("+") and rows["Extensión ATR"][1].startswith("-")
-    assert rows["Lectura RSI"] == ("sobrecompra", "sobreventa")       # tendencias lineales puras
+    assert rows["Lectura RSI"] == ("s/d", "sobreventa")  # zero loss stays missing, like scoring
     assert len(rows) == 11
     assert all(v != "-0" for v in rows["Δ RS 1m (5r)"])
 

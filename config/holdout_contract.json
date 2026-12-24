@@ -1,8 +1,8 @@
 {
-  "version": "holdout-contract-v1",
-  "registered_at": "2026-11-29T02:05:00+00:00",
-  "registered_by": "Franco, decisiones del 28/11/2026 (chat roadmap)",
-  "applies_to": "el primer freeze posterior a registered_at (previsto: freeze v4, 11/12/2026)",
+  "version": "holdout-contract-v2",
+  "registered_at": "2026-12-23T21:45:00+00:00",
+  "registered_by": "Propuesta del 23/12/2026; rige desde que Franco aprueba y mergea esta version, antes del freeze v4",
+  "applies_to": "el primer freeze posterior a registered_at (previsto: freeze v4)",
   "cohort": {
     "scope": "bot_only",
     "definition": "decision_log con source=execution_plan y status=EXECUTED, decided_at >= frozen_at del freeze vigente",
@@ -10,13 +10,21 @@
   },
   "primary": {
     "metric": "net_excess",
-    "definition": "outcome direccional neto de costos menos el retorno del benchmark en la misma ventana; en ventas el benchmark se suma (signo invertido)",
+    "definition": "outcome direccional menos el costo de las ordenes de la decision, menos el retorno del benchmark en la misma ventana; en ventas el benchmark se suma (signo invertido)",
     "horizon": "5d",
     "benchmark": "SPY CEDEAR ARS",
-    "cost_bps": 75
+    "cost_bps_per_order": 75,
+    "orders": {
+      "BUY": 2,
+      "SELL": 1
+    }
   },
   "sensitivity": {
-    "cost_bps": 100
+    "cost_bps_per_order": 100,
+    "orders": {
+      "BUY": 2,
+      "SELL": 1
+    }
   },
   "inference": {
     "method": "bootstrap por bloques de fecha de decision (audit_inference.mean_interval, politica por defecto)",
@@ -37,10 +45,11 @@
   "secondary": [
     "net_ev_5d",
     "win_rate_5d",
-    "sensitivity_100bps"
+    "sensitivity_100bps_per_order"
   ],
   "notes": [
     "Si las senales pasan a USD en v4, la metrica y el benchmark se re-registran (nueva version) antes del freeze.",
-    "Cambiar este archivo despues del freeze invalida el preregistro: la version y el sha256 se muestran en /viability."
+    "Cambiar este archivo despues del freeze invalida el preregistro: la version y el sha256 se muestran en /viability.",
+    "Costo por orden: una compra paga dos (entrar y salir, 150 pb) y una venta paga una (75 pb). La sensibilidad usa 100 pb por orden. En v1 eran 75 y 100 pb una sola vez, sin distinguir el lado."
   ]
 }

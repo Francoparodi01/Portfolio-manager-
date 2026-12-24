@@ -64,6 +64,8 @@ class HoldoutEvaluation:
     excluded_no_benchmark: int = 0
     post_target_n: int = 0
     secondary: dict = field(default_factory=dict)
+    cost_label: str = ""
+    sensitivity_label: str = ""
 
 
 def load_contract(path: Path = CONTRACT_PATH) -> Optional[dict]:
@@ -81,17 +83,38 @@ def _side(decisions: pd.Series) -> np.ndarray:
     return np.where(upper.isin(SELL_ACTIONS), -1.0, 1.0)
 
 
-def _excess(rows: pd.DataFrame, horizon: str, cost: float) -> pd.Series:
+def _costs(rows: pd.DataFrame, cost_cfg: dict) -> Any:
+    """Cost of each decision, as a fraction.
+
+    ``cost_bps_per_order`` charges one amount per order (v2: a buy also pays its
+    exit, a sell is a single order). ``cost_bps`` is a flat total (v1).
+    """
+    if "cost_bps_per_order" not in cost_cfg:
+        return float(cost_cfg["cost_bps"]) / 10_000.0
+    orders = cost_cfg["orders"]
+    side = _side(rows["decision"])
+    count = np.where(side < 0, float(orders["SELL"]), float(orders["BUY"]))
+    return count * float(cost_cfg["cost_bps_per_order"]) / 10_000.0
+
+
+def _excess(rows: pd.DataFrame, horizon: str, cost_cfg: dict) -> pd.Series:
     gross = pd.to_numeric(rows[f"effective_outcome_{horizon}"], errors="coerce")
     bench = pd.to_numeric(rows.get(f"benchmark_return_{horizon}"), errors="coerce")
     side = _side(rows["decision"]) if "decision" in rows.columns else 1.0
-    return (gross - cost) - side * bench
+    return (gross - _costs(rows, cost_cfg)) - side * bench
 
 
-def _interval(rows: pd.DataFrame, horizon: str, cost: float) -> dict:
+def _cost_label(cost_cfg: dict) -> str:
+    if "cost_bps_per_order" not in cost_cfg:
+        return f"{float(cost_cfg['cost_bps']):g} pb"
+    bps, orders = float(cost_cfg["cost_bps_per_order"]), cost_cfg["orders"]
+    return f"{bps:g} pb por orden (compra {bps * orders['BUY']:g}, venta {bps * orders['SELL']:g})"
+
+
+def _interval(rows: pd.DataFrame, horizon: str, cost_cfg: dict) -> dict:
     if rows.empty:
         return {"estimate": None, "lower": None, "upper": None, "n_dates": 0}
-    return mean_interval(decision_dates(rows["decided_at"]), _excess(rows, horizon, cost), horizon)
+    return mean_interval(decision_dates(rows["decided_at"]), _excess(rows, horizon, cost_cfg), horizon)
 
 
 def evaluate_holdout(
@@ -109,8 +132,6 @@ def evaluate_holdout(
     primary_cfg = contract["primary"]
     rule = contract["decision_rule"]
     horizon = primary_cfg["horizon"]
-    cost = float(primary_cfg["cost_bps"]) / 10_000.0
-    sens_cost = float(contract["sensitivity"]["cost_bps"]) / 10_000.0
     min_n, min_dates = int(rule["min_n"]), int(rule["min_dates"])
 
     data = cohort.copy()
@@ -136,13 +157,14 @@ def evaluate_holdout(
     sample = data.iloc[:k] if k else data
     pending = int((~matured.iloc[: len(sample)]).sum())
     evaluable = sample[matured.iloc[: len(sample)].to_numpy()]
-    primary = _interval(evaluable, horizon, cost)
-    sensitivity = _interval(evaluable, horizon, sens_cost)
+    primary = _interval(evaluable, horizon, primary_cfg)
+    sensitivity = _interval(evaluable, horizon, contract["sensitivity"])
 
     gross = pd.to_numeric(evaluable.get(f"effective_outcome_{horizon}"), errors="coerce")
+    net = gross - _costs(evaluable, primary_cfg) if len(evaluable) else gross
     secondary = {
-        "net_ev": float((gross - cost).mean()) if len(gross) else None,
-        "win_rate": float(((gross - cost) > 0).mean()) if len(gross) else None,
+        "net_ev": float(net.mean()) if len(evaluable) else None,
+        "win_rate": float((net > 0).mean()) if len(evaluable) else None,
     }
 
     registered = pd.Timestamp(contract["registered_at"])
@@ -175,6 +197,8 @@ def evaluate_holdout(
         excluded_no_benchmark=int(no_bench.sum()),
         post_target_n=int(len(data) - k) if k else 0,
         secondary=secondary,
+        cost_label=_cost_label(primary_cfg),
+        sensitivity_label=_cost_label(contract["sensitivity"]),
     )
 
 

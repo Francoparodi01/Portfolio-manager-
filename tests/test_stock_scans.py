@@ -80,7 +80,7 @@ def test_features_trend_extension_and_volume():
 
 def test_rsi_bounds_and_short_history():
     up = pd.Series(np.arange(1, 100, dtype=float), index=IDX[:99])
-    assert compute_features("UP", up).rsi14 == pytest.approx(100.0)
+    assert compute_features("UP", up).rsi14 is None  # zero loss: same missingness as score
     zig = pd.Series(100 + np.tile([1.0, -1.0], 60), index=IDX[:120])
     assert 40 < compute_features("Z", zig).rsi14 < 60
     short = compute_features("S", pd.Series([1.0, 2.0, 3.0], index=IDX[:3]))
